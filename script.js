@@ -60,7 +60,7 @@ let fx = [], cur = iso(new Date()), view = 'dash', rng = 7, sq = '', results = [
 
 // ---------- Keep what you were doing (half-typed forms, tab, date, scroll, open popup) ----------
 // Phones can unload a web app while it is in the background, and a redraw can also wipe typed text. Drafts are saved as you type.
-const NAVK = 'fittrack-nav', DRAFTK = 'fittrack-draft', VIEWS = ['dash', 'food', 'train', 'prog', 'set'], DRAFT_FORMS = ['mf', 'sf', 'ef', 'rf', 'hf', 'bf'];
+const NAVK = 'fittrack-nav', DRAFTK = 'fittrack-draft', VIEWS = ['dash', 'food', 'train', 'prog', 'lg', 'set'], DRAFT_FORMS = ['mf', 'sf', 'ef', 'rf', 'hf', 'bf', 'lc', 'lj'];
 const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch(e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {} };
 let draft = (() => { const d = lsGet(DRAFTK), f = {}; if (d && Date.now() - nn(d.t) < 2 * 3600e3) Object.entries(obj(d.f)).forEach(([k, v]) => { if (/^[a-z]{2}:[A-Za-z0-9_-]{1,20}$/.test(k) && typeof v === 'string') f[k] = v.slice(0, 200); }); return {t:Date.now(), f, sheet:d && Date.now() - nn(d.t) < 2 * 3600e3 ? d.sheet : null}; })();
@@ -303,7 +303,7 @@ function render(){
   if (drag) return;
   const l = dt(cur).toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'});
   $('#date').textContent = cur === iso(new Date()) ? 'Today, ' + l : l;
-  $('header').hidden = view === 'set';
+  $('header').hidden = view === 'set' || view === 'lg';
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === view));
   const key = view + cur, ch = key !== render.k; render.k = key;
   $('#view').classList.toggle('in', ch);
@@ -314,7 +314,7 @@ function render(){
   saveNav();
   document.querySelectorAll('#view details').forEach((d, i) => { const k = view + i; if (k in openD) d.open = openD[k]; });   // keep the sections you had open
   fx.forEach(([s, c]) => document.querySelectorAll(s).forEach(el => c === 'burst' ? burst(el) : el.classList.add(c)));
-  fx = []; countUp(); setSync(syncSt); syncAwake();
+  fx = []; countUp(); setSync(syncSt); syncAwake(); leagueTick();
 }
 const calm = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion:reduce)').matches);
 function burst(el){
@@ -849,6 +849,187 @@ if (sb) {
   addEventListener('online', () => { if (user && meta.dirty) push(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && user && !meta.dirty) pull(); });
 }
+
+// ---------- Compete: leagues with friends ----------
+// Kept apart from your saved data on purpose. This only READS your workout log (S.log). It never writes to S,
+// the app_state table or the sync code, and it keeps its own small settings under its own storage key.
+const LGK = 'fittrack-league', UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, WIN = 3;
+const hsh = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); };
+const lgPref = (() => { const p = obj(lsGet(LGK)); return {sel:String(p.sel || '').slice(0, 40), nick:str(p.nick, 20), h:dict(p.h, k => k.length < 80, v => String(v).slice(0, 20))}; })();
+const lgSave = () => { const ks = Object.keys(lgPref.h); if (ks.length > 40) ks.slice(0, ks.length - 40).forEach(k => delete lgPref.h[k]); lsSet(LGK, lgPref); };
+const lgNew = () => ({uid:'', state:'idle', err:'', setup:false, list:[], mem:{}, wk:{}, week:0, busy:false, at:0, fail:0, msg:'', keep:null});
+let LEA = lgNew(), lgTm = 0;
+const weekOf = d => add(d, -wd(d)), vOf = s => s.kg * s.reps || s.reps, fmtCode = c => c.replace(/(.{4})(?=.)/g, '$1-');
+
+// Totals for one Monday-to-Sunday week, worked out from the log on this device (same maths as your Progress heat map).
+function myWeek(ws){
+  const m = {}; let vol = 0, sets = 0;
+  for (let i = 0; i < 7; i++) Object.values(S.log[add(ws, i)] || {}).forEach(x => x.s.forEach(s => {
+    if (!s.d) return; const v = vOf(s); vol += v; sets++;
+    if (MUS.includes(x.m)) { const o = m[x.m] || (m[x.m] = {v:0, n:0}); o.v += v; o.n++; } }));
+  Object.values(m).forEach(o => { o.v = Math.min(Math.round(o.v), 1e8); });
+  return {muscles:m, vol:Math.min(Math.round(vol), 1e8), sets:Math.min(sets, 5000)};
+}
+const lgMissing = e => { e = obj(e); return /PGRST20[25]|42P01|42883/.test(String(e.code)) || /schema cache|does not exist|could not find/i.test(String(e.message)); };
+function lgMsg(e){
+  const m = String(obj(e).message || ''), c = String(obj(e).code || '');
+  if (lgMissing(e)) { LEA.setup = true; return 'Compete is not set up in your database yet.'; }
+  if (/unknown code/i.test(m)) return 'No league has that code. Check it and try again.';
+  if (c === '23505') return 'That nickname is already taken in this league. Pick another.';
+  if (/league full/i.test(m)) return 'That league is full.';
+  if (/too many leagues/i.test(m)) return 'You are already in the maximum number of leagues.';
+  return navigator.onLine ? 'Something went wrong. Try again.' : 'You are offline.';
+}
+// Everything that comes back from the server is treated as untrusted: known fields only, numbers clamped.
+const lgClean = r => { r = obj(r); const m = {}, mu = obj(r.muscles);
+  MUS.forEach(k => { const o = obj(mu[k]); if (pos(o.v) > 0 || pos(o.n) > 0) m[k] = {v:Math.min(pos(o.v), 1e8), n:Math.min(pos(o.n), 5000)}; });
+  return {u:String(r.user_id), w:String(r.week), vol:Math.min(pos(r.vol), 1e8), sets:Math.min(pos(r.sets), 5000), m}; };
+
+async function leagueLoad(silent){
+  if (!sb || !user || LEA.busy) return;
+  LEA.busy = true; LEA.uid = user.id; if (!silent) { LEA.state = 'loading'; if (view === 'lg') render(); }
+  try {
+    const q = await sb.from('league_members').select('league_id,nick,joined_at,leagues(id,name,code)').eq('user_id', user.id).order('joined_at');
+    if (q.error) throw q.error;
+    LEA.list = arr(q.data).map(r => { r = obj(r); const l = obj(r.leagues); return {id:String(r.league_id), nick:str(r.nick, 20), name:str(l.name, 40), code:String(l.code || '').replace(/[^0-9A-F]/g, '').slice(0, 12)}; }).filter(l => UUID.test(l.id) && l.name);
+    if (!LEA.list.some(l => l.id === lgPref.sel)) lgPref.sel = LEA.list.length ? LEA.list[0].id : '';
+    const id = lgPref.sel;
+    if (id) {
+      const [m, w] = await Promise.all([
+        sb.from('league_members').select('user_id,nick').eq('league_id', id),
+        sb.from('league_weeks').select('user_id,week,muscles,vol,sets').eq('league_id', id).gte('week', add(weekOf(iso(new Date())), -77)).limit(1000)]);
+      if (m.error) throw m.error; if (w.error) throw w.error;
+      LEA.mem[id] = Object.fromEntries(arr(m.data).filter(r => UUID.test(String(obj(r).user_id))).map(r => [r.user_id, str(r.nick, 20)]));
+      LEA.wk[id] = arr(w.data).map(lgClean).filter(r => UUID.test(r.u) && DATE.test(r.w));
+    }
+    LEA.state = 'ready'; LEA.setup = false; LEA.err = ''; LEA.at = Date.now(); lgSave();
+  } catch(e) { LEA.err = lgMsg(e); LEA.state = 'error'; LEA.at = Date.now(); }
+  LEA.busy = false;
+  if (view === 'lg') render();
+  if (LEA.state === 'ready') lgSoon();
+}
+
+// Publishing: when this week's (or last week's) totals changed, send them to each league, a few seconds after the change.
+const lgJobs = () => { const out = []; if (!user || LEA.state !== 'ready') return out; const w0 = weekOf(iso(new Date()));
+  [w0, add(w0, -7)].forEach(ws => { const st = myWeek(ws), h = hsh(JSON.stringify(st));
+    LEA.list.forEach(l => { const k = user.id.slice(0, 8) + l.id.slice(0, 8) + ws; if (lgPref.h[k] !== h && (st.sets > 0 || k in lgPref.h)) out.push({l, ws, st, h, k}); }); });
+  return out; };
+function lgSoon(){ if (lgTm || Date.now() - LEA.fail < 60000 || !lgJobs().length) return; lgTm = setTimeout(lgPublish, 2500); }
+async function lgPublish(){
+  lgTm = 0; if (!sb || !user || LEA.state !== 'ready') return; let ok = false;
+  for (const j of lgJobs()) {
+    try { const r = await sb.from('league_weeks').upsert({league_id:j.l.id, user_id:user.id, week:j.ws, muscles:j.st.muscles, vol:j.st.vol, sets:j.st.sets}, {onConflict:'league_id,user_id,week'});
+      if (r.error) throw r.error; lgPref.h[j.k] = j.h; ok = true; } catch(e) { LEA.fail = Date.now(); break; } }
+  if (ok) { lgSave(); if (view === 'lg') leagueLoad(true); }
+}
+// Called at the end of every redraw. Cheap, and it can never break the app.
+function leagueTick(){
+  try {
+    if (view !== 'lg') { LEA.msg = ''; LEA.keep = null; }
+    if (!sb || !user) return;
+    if (LEA.uid && LEA.uid !== user.id) LEA = lgNew();
+    const n = Date.now(), on = view === 'lg';
+    if (!LEA.busy && ((LEA.state === 'idle' && (on || lgPref.sel)) || (on && LEA.state === 'ready' && n - LEA.at > 30000) || (on && LEA.state === 'error' && n - LEA.at > 60000))) leagueLoad(!(on && LEA.state === 'idle'));
+    else if (LEA.state === 'ready') lgSoon();
+  } catch(e) {}
+}
+
+// Server rows, but with your own recent weeks taken live from this device so your numbers are never behind.
+function lgRows(l){
+  const w0 = weekOf(iso(new Date())), rows = (LEA.wk[l.id] || []).slice();
+  [w0, add(w0, -7)].forEach(ws => { const st = myWeek(ws); if (st.sets <= 0) return;
+    const i = rows.findIndex(r => r.u === user.id && r.w === ws), row = {u:user.id, w:ws, vol:st.vol, sets:st.sets, m:st.muscles}; if (i < 0) rows.push(row); else rows[i] = row; });
+  return rows;
+}
+// The winner of a finished week gets WIN points (a tie shares them). A week only counts if at least two people trained.
+function lgWinners(rows, w){ const L = rows.filter(r => r.w === w && r.vol > 0); if (L.length < 2) return []; const mx = Math.max(...L.map(r => r.vol)); return L.filter(r => r.vol === mx).map(r => r.u); }
+function lgPoints(rows){
+  const w0 = weekOf(iso(new Date())), pts = {}; [...new Set(rows.map(r => r.w))].filter(w => w < w0).forEach(w => lgWinners(rows, w).forEach(u => { pts[u] = (pts[u] || 0) + WIN; }));
+  return pts;
+}
+// A body for one person. Each muscle is coloured against the best in the league that week.
+function lgFigure(m, mx, nick){
+  const side = (k, x) => `<g transform="translate(${x} 0)"><g class="sil"><circle cx="100" cy="32" r="18"/><rect x="92" y="44" width="16" height="16"/>${[T, AR, FA, TH, LG].map(d => both(d)).join('')}</g>` +
+    BM[k].map(([mu, d]) => `<g class="mu" fill="${heat((m[mu] || {v:0}).v, mx[mu] || 1)}"><title>${mu}: ${Math.round((m[mu] || {v:0}).v).toLocaleString('en-GB')} kg</title>${both(d)}</g>`).join('') + '</g>';
+  return `<svg viewBox="0 0 440 384" class="body" role="img" aria-label="${esc(nick)}: muscles trained this week">${side('front', 0)}${side('back', 230)}</svg>`;
+}
+
+const lgFmt = n => Math.round(n).toLocaleString('en-GB');
+const lgCard = (t, body) => `<div class="card"><h3>${t}</h3>${body}</div>`;
+const lgNick = () => esc(lgPref.nick || '');
+const lgForms = () => { const k = LEA.keep, v = (id, f) => k && k.id === id ? esc(str(obj(k.d)[f], 40)) : '';
+  return `${LEA.msg ? `<p class="note" role="alert" style="margin:0 0 10px;color:var(--bad)">${esc(LEA.msg)}</p>` : ''}
+<h4 class="lgh">Create a league</h4><form id="lc" class="row"><input name="n" maxlength="40" placeholder="League name, e.g. Gym Bros" required style="flex:1 1 100%" value="${v('lc', 'n')}" aria-label="League name">
+<input name="k" maxlength="20" placeholder="Your nickname" required style="flex:1 1 140px" value="${v('lc', 'k') || lgNick()}" aria-label="Your nickname"><button class="pri">Create</button></form>
+<h4 class="lgh">Join with an invite code</h4><form id="lj" class="row"><input name="c" maxlength="20" placeholder="Invite code" required autocomplete="off" autocapitalize="characters" spellcheck="false" style="flex:1 1 100%" value="${v('lj', 'c')}" aria-label="Invite code">
+<input name="k" maxlength="20" placeholder="Your nickname" required style="flex:1 1 140px" value="${v('lj', 'k') || lgNick()}" aria-label="Your nickname"><button class="pri">Join</button></form>`; };
+
+V.lg = () => {
+  const head = '<h2>Compete</h2>';
+  if (!sb) return head + lgCard('Compete with friends', '<p class="empty">Competing needs the online version of the app. It works on your GitHub Pages site.</p>');
+  if (!user) return head + lgCard('Compete with friends', '<p class="empty">Sign in to create or join a league. Only the friends in your league see your weekly training totals.</p><div class="acts" style="justify-content:flex-start;margin-top:12px"><button data-act="nav" data-v="set">Go to Settings</button></div>');
+  if (LEA.state === 'idle' || LEA.state === 'loading') return head + '<p class="empty" role="status">Loading…</p>';
+  if (LEA.state === 'error') return head + (LEA.setup
+    ? lgCard('One-time setup needed', '<p class="note" style="margin:0 0 10px">Compete uses a few new tables in your Supabase project. Open <b>league-setup.sql</b> from the project files, paste it into Supabase under <b>SQL Editor</b>, and press Run. It only adds new tables and does not change your existing data.</p><button data-lg="reload">I ran it, check again</button>')
+    : lgCard('Could not load', `<p class="empty">${esc(LEA.err || 'Something went wrong.')}</p><div class="acts" style="justify-content:flex-start;margin-top:12px"><button data-lg="reload">Try again</button></div>`));
+  const l = LEA.list.find(x => x.id === lgPref.sel);
+  if (!l) return head + lgCard('Compete with friends', '<p class="note" style="margin:0 0 14px">Lift together, win the week. Every finished set adds to your weekly total, your friends see your muscles light up, and the week\'s winner earns points.</p>' + lgForms()) +
+    '<p class="note">Friends in a league see your nickname and your weekly muscle totals. Nothing else leaves your account.</p>';
+  const w0 = weekOf(iso(new Date())), ws = LEA.week ? add(w0, -7) : w0, rows = lgRows(l), pts = lgPoints(rows), mem = LEA.mem[l.id] || {};
+  const ids = Object.keys(mem); if (!ids.includes(user.id)) ids.push(user.id);
+  const board = ids.map(u => { const r = rows.find(x => x.u === u && x.w === ws) || {vol:0, sets:0, m:{}}; return {u, nick:u === user.id ? l.nick : (mem[u] || 'Friend'), vol:r.vol, sets:r.sets, m:r.m, pts:pts[u] || 0}; })
+    .sort((a, b) => b.vol - a.vol || b.pts - a.pts || a.nick.localeCompare(b.nick));
+  const mx = {}; board.forEach(b => Object.keys(b.m).forEach(k => { mx[k] = Math.max(mx[k] || 0, b.m[k].v); }));
+  const over = ws < w0, win = over ? lgWinners(rows, ws) : [], lastWin = lgWinners(rows, add(w0, -7)), days = 7 - wd(iso(new Date()));
+  const nameOf = u => esc(u === user.id ? l.nick : (mem[u] || 'Friend'));
+  const top = board[0] && board[0].vol > 0;
+  return head +
+    (LEA.list.length > 1 ? `<div class="rts">${LEA.list.map(x => `<button class="rt ${x.id === l.id ? 'on' : ''}" data-lg="sel" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>` : '') +
+    `<div class="card"><div class="sh"><h3>${esc(l.name)}</h3><span>${ids.length} ${ids.length === 1 ? 'person' : 'people'}</span></div>
+<p class="note" style="margin:6px 0 10px">Invite friends: they open Compete, then Join, and enter this code.</p>
+<div class="code"><b>${fmtCode(l.code)}</b><button class="ghost sm" data-lg="copy">Copy</button></div></div>
+<div class="rts"><button class="rt ${LEA.week ? '' : 'on'}" data-lg="wk" data-w="0">This week</button><button class="rt ${LEA.week ? 'on' : ''}" data-lg="wk" data-w="1">Last week</button></div>
+<div class="card"><div class="sh"><h3>Leaderboard</h3><span>${esc(sd(ws))} to ${esc(sd(add(ws, 6)))}</span></div>
+${!LEA.week && lastWin.length ? `<p class="note" style="margin:6px 0 0">Last week's winner: <b>${lastWin.map(nameOf).join(' and ')}</b> (+${WIN} points)</p>` : ''}
+${board.map((b, i) => `<div class="li lgr ${b.u === user.id ? 'me' : ''}"><span class="lgk ${top && i === 0 ? 'first' : ''}">${top ? i + 1 : '–'}</span>
+<div class="g">${esc(b.nick)}${b.u === user.id ? ' (you)' : ''}${win.includes(b.u) ? ' <em class="pr">Winner +' + WIN + '</em>' : ''}<small>${b.sets} sets · ${b.pts} season ${b.pts === 1 ? 'point' : 'points'}</small></div><b>${lgFmt(b.vol)} kg</b></div>`).join('')}
+${top ? '' : '<p class="empty" style="margin-top:12px">Nobody has trained this week yet. Tick a set in Training to get on the board.</p>'}
+<p class="note">Score is total weight lifted: kg × reps of every finished set, Monday to Sunday. ${over ? '' : `The week ends in ${days} ${days === 1 ? 'day' : 'days'}. `}The winner of a finished week gets ${WIN} points (ties share them), when at least two people trained.</p></div>
+${top ? `<div class="card"><h3>Muscles</h3><div class="lgrid">${board.map(b => `<div class="lgc ${b.u === user.id ? 'me' : ''}"><h4>${esc(b.nick)}</h4><small>${lgFmt(b.vol)} kg</small>${lgFigure(b.m, mx, b.nick)}</div>`).join('')}</div>
+<div class="lg"><span>Less</span><i></i><span>More</span></div><p class="note" style="text-align:center">Each muscle is coloured against the best in the league for that muscle.</p></div>` : ''}
+<details class="card"><summary>Join or create another league</summary><div style="margin-top:12px">${lgForms()}</div></details>
+<div class="card"><h3>Your league settings</h3><p class="note" style="margin:0 0 10px">You appear as <b>${esc(l.nick)}</b>. Friends in this league see your nickname and weekly muscle totals. Nothing else leaves your account.</p>
+<button class="ghost" data-lg="leave" style="color:var(--bad)">Leave this league</button></div>`;
+};
+
+async function leagueMake(id, d){
+  if (LEA.busy) return; const nick = str(d.k, 20).trim(); LEA.msg = ''; LEA.keep = {id, d};
+  if (!nick) { LEA.msg = 'Pick a nickname.'; return render(); }
+  LEA.busy = true;
+  try {
+    let r;
+    if (id === 'lc') { const name = str(d.n, 40).trim(); if (!name) throw {message:'bad name', code:'x'}; r = await sb.rpc('create_league', {p_name:name, p_nick:nick}); }
+    else { const code = String(d.c || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (code.length !== 12) { LEA.busy = false; LEA.msg = 'An invite code has 12 letters and digits.'; return render(); } r = await sb.rpc('join_league', {p_code:code, p_nick:nick}); }
+    if (r.error) throw r.error;
+    if (typeof r.data === 'string' && UUID.test(r.data)) lgPref.sel = r.data;
+    lgPref.nick = nick; lgSave(); LEA.keep = null; LEA.busy = false; LEA.week = 0; await leagueLoad(); toast(id === 'lc' ? 'League created' : 'You joined the league'); return;
+  } catch(e) { LEA.msg = e && e.code === 'x' ? 'Give the league a name.' : lgMsg(e); LEA.busy = false; if (LEA.setup) { LEA.state = 'error'; } render(); }
+}
+document.addEventListener('submit', e => { const f = e.target; if (f && (f.id === 'lc' || f.id === 'lj')) leagueMake(f.id, Object.fromEntries(new FormData(f))); });
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-lg]'); if (!t) return; const a = t.dataset.lg;
+  if (a === 'reload') { LEA.busy = false; LEA.state = 'idle'; LEA.msg = ''; leagueLoad(); }
+  else if (a === 'sel' && LEA.list.some(x => x.id === t.dataset.id)) { lgPref.sel = t.dataset.id; lgSave(); LEA.week = 0; await leagueLoad(); }
+  else if (a === 'wk') { LEA.week = t.dataset.w === '1' ? 1 : 0; render(); }
+  else if (a === 'copy') { const l = LEA.list.find(x => x.id === lgPref.sel); if (!l) return; try { await navigator.clipboard.writeText(l.code); toast('Code copied'); } catch(x) { toast('Code: ' + fmtCode(l.code)); } }
+  else if (a === 'leave') {
+    const l = LEA.list.find(x => x.id === lgPref.sel); if (!l || !confirm('Leave "' + l.name + '"? Your weekly totals in this league will be removed.')) return;
+    const r = await sb.from('league_members').delete().eq('league_id', l.id).eq('user_id', user.id);
+    if (r.error) { toast('Could not leave. Try again.'); return; }
+    Object.keys(lgPref.h).filter(k => k.includes(l.id.slice(0, 8))).forEach(k => delete lgPref.h[k]); lgPref.sel = ''; lgSave(); await leagueLoad(); toast('You left the league');
+  }
+});
+
 
 render();
 

@@ -324,3 +324,21 @@ body.rest-on #toast{bottom:calc(176px + env(safe-area-inset-bottom))}
 .stks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
 .stk{display:flex;flex-direction:column;gap:2px}.stk b{font-size:1.8rem;font-weight:800;line-height:1.1}.stk small{color:var(--muted);font-size:.76rem;line-height:1.25}
 .hl.hn{color:var(--muted);font-style:italic}
+/* ---- compete (leagues) ---- */
+.lgh{margin:16px 0 8px;font-size:.95rem;font-weight:700}
+.lgh:first-of-type{margin-top:0}
+.code{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--fill);border-radius:14px;padding:10px 12px}
+.code b{font:700 1.1rem ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.08em;word-break:break-all}
+.lgk{flex:none;width:28px;height:28px;border-radius:50%;background:var(--fill);color:var(--muted);display:grid;place-items:center;font-weight:800;font-size:.85rem}
+.lgk.first{background:var(--kcal);color:#fff}
+.lgr.me .g{color:var(--acc);font-weight:700}
+.lgr .g small{font-weight:400}
+.lgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(min-width:640px){.lgrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.lgc{background:var(--fill);border-radius:18px;padding:12px 10px 8px;text-align:center;min-width:0}
+.lgc.me{box-shadow:0 0 0 2px var(--acc)}
+.lgc h4{margin:0;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lgc small{display:block;color:var(--muted);font-size:.8rem;margin-bottom:6px}
+.lgc .body .sil{fill:var(--card);opacity:1}
+.lgc .body .mu path{stroke:var(--fill)}
+@media(max-width:400px){nav button{font-size:.63rem}}
