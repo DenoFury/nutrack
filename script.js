@@ -292,11 +292,11 @@ document.addEventListener('keydown', e => {   // keyboard: focus the handle, the
   if (moveEx(g.dataset.grip, i + (e.key === 'ArrowUp' ? -1 : 1))) { render(); const n = document.querySelector(`.grip[data-grip="${g.dataset.grip}"]`); if (n) n.focus(); }
 });
 function render(){
-  if (drag) return;
+  if (drag || (view === 'pw' && $('#np'))) return;   // never wipe a half-typed new password
   const l = dt(cur).toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'});
   $('#date').textContent = cur === iso(new Date()) ? 'Today, ' + l : l;
-  $('header').hidden = view === 'set' || view === 'lg' || view === 'wel';
-  document.body.classList.toggle('welc', view === 'wel' && welFirst);   // first visit: hide the tabs
+  $('header').hidden = view === 'set' || view === 'lg' || view === 'wel' || view === 'pw';
+  document.body.classList.toggle('welc', view === 'pw' || (view === 'wel' && welFirst));   // first visit: hide the tabs
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === view));
   const key = view + cur, ch = key !== render.k; render.k = key;
   $('#view').classList.toggle('in', ch);
@@ -692,7 +692,9 @@ document.addEventListener('click', e => {
   else if (a === 'delr') { if (!confirm('Delete the routine "' + rt().name + '"?')) return; S.routines = S.routines.filter(y => y !== rt()); }
   else if (a === 'syncnow') { meta.dirty ? push() : pull(); return; }
   else if (a === 'restore') { const c = copies()[+D.i]; if (c) { snap('Before restoring a copy'); S = mergeData(S, c.data); store(); markDirty(); toast('Copy added back'); } }
-  else if (a === 'authmode') { authEmail = str(($('#af [name=e]') || {}).value || '', 254); authStep = authStep === 'up' ? 'in' : 'up'; authMsg = ''; render(); return; }
+  else if (a === 'authmode') { authEmail = str(($('#af [name=e]') || {}).value || '', 254); authStep = authStep === 'in' ? 'up' : 'in'; authMsg = ''; render(); return; }
+  else if (a === 'forgot') { authEmail = str(($('#af [name=e]') || {}).value || '', 254); authStep = 'forgot'; authMsg = ''; render(); return; }
+  else if (a === 'pwx') { toAccount('in', ''); return; }
   else if (a === 'signout') { sb.auth.signOut().then(() => { meta = {uid:'', at:'', dirty:false}; saveMeta(); }); return; }
   else if (a === 'export') {
     const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([JSON.stringify(S)], {type:'application/json'}));
@@ -718,7 +720,8 @@ document.addEventListener('submit', e => {
   const f = Object.fromEntries(new FormData(e.target)), id = e.target.id;
   if (DRAFT_FORMS.includes(id)) forgetDraft(id);
   if (id === 'sf') { sq = f.q; search(f.q); return; }
-  if (id === 'af') { passAuth(f.e, f.pw); return; }
+  if (id === 'af') { if (authStep === 'forgot') sendReset(f.e); else passAuth(f.e, f.pw); return; }
+  if (id === 'np') { newPass(e.target); return; }
   if (id === 'mf') putItems([{n:f.n.trim(), kcal:+f.k, p:+f.p || 0, cb:+f.cb || 0, f:+f.f || 0}], f.c);
   if (id === 'ef') rt().ex.push({id:uid(), name:f.n.trim(), m:f.m || guess(f.n), s:[...Array(Math.min(10, +f.s))].map(() => ({kg:+f.w || 0, reps:+f.r, dp:false})), alts:[]});
   if (id === 'rf') { const r = mk(f.n.trim(), []); S.routines.push(r); S.sel[cur] = S.last = r.id; toast('Routine created'); }
@@ -766,6 +769,15 @@ document.addEventListener('change', e => {
 // The anon key is public by design. Safety comes from row-level security in the database: each account can only touch its own row.
 const SUPA_URL = 'https://xpeunnqqtwdtvwvxybor.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhwZXVubnFxdHdkdHZ3dnh5Ym9yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA5NDA1NjcsImV4cCI6MjEwNjUxNjU2N30.7bR16sp6uSIxawSXN9ZB1zZEgRvjABvVigR6hC2Y8-M';
+// Password reset links come back as #access_token=…&type=recovery, or #error=… when they are too old. They are taken out of the
+// address before the login code starts, because it would refuse them and forget who is signed in here. The token only ever
+// changes a password through a separate throw-away client: it never signs this device in, so your data and sync stay out of it.
+let recov = null;
+{ const h = new URLSearchParams(location.hash.slice(1));
+  if (h.has('access_token') || h.has('error') || h.has('error_code')) {
+    recov = h.get('type') === 'recovery' && h.get('access_token') && h.get('refresh_token') ? {at:h.get('access_token'), rt:h.get('refresh_token')} : h.has('access_token') ? null : {bad:true};
+    try { history.replaceState(null, '', location.pathname + location.search); } catch(e) { location.hash = ''; } } }
+const tempClient = () => window.supabase.createClient(SUPA_URL, SUPA_KEY, {auth:{flowType:'implicit', persistSession:false, autoRefreshToken:false, detectSessionInUrl:false, storageKey:'fittrack-reset'}});
 let sb = null;
 try { if (window.supabase) sb = window.supabase.createClient(SUPA_URL, SUPA_KEY, {auth:{flowType:'pkce', persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}}); } catch(e) {}
 let user = null, authStep = 'in', authEmail = '', authMsg = '', lastSend = 0, syncSt = 'off', busy = false, again = false, ver = 0, timer;
@@ -873,11 +885,54 @@ if (sb) {
 const acctCard = () => !sb ? `<div class="card"><h3>Account and sync</h3><p class="empty">Cloud sync is not available in this preview. It works on your GitHub Pages site.</p></div>`
   : user ? `<div class="card"><h3>Account and sync</h3><p class="empty" style="color:var(--ink)">Signed in as <b>${esc(user.email || '')}</b><br><span class="muted">Status: <span id="syncTxt">${LBL[syncSt] || ''}</span></span></p>
 <div class="acts" style="justify-content:flex-start;margin-top:12px"><button class="ghost" data-act="syncnow">Sync now</button><button class="ghost" data-act="signout">Sign out</button></div></div>`
+  : authStep === 'forgot' ? `<div class="card"><h3>Reset your password</h3><p class="note" style="margin:0 0 10px">Enter the email of your account. We send you a link to choose a new password.</p>
+<form id="af" class="row"><input name="e" type="email" autocomplete="email" maxlength="254" placeholder="you@email.com" aria-label="Email" required value="${esc(authEmail)}" style="flex:1 1 100%">
+<button class="pri">Send reset link</button><button type="button" class="ghost" data-act="authmode">Back to sign in</button></form>
+${authMsg ? `<p class="note" role="status">${authMsg}</p>` : ''}</div>`
   : `<div class="card"><h3>Account and sync</h3><p class="note" style="margin:0 0 10px">${authStep === 'up' ? 'Create an account to back up your data and use it on all your devices.' : 'Sign in to sync your data across your devices.'}</p>
-<form id="af" class="row"><input name="e" type="email" autocomplete="email" maxlength="254" placeholder="you@email.com" required value="${esc(authEmail)}" style="flex:1 1 100%">
-<input name="pw" type="password" autocomplete="${authStep === 'up' ? 'new-password' : 'current-password'}" minlength="8" maxlength="72" placeholder="Password (8+ characters)" required style="flex:1 1 100%">
+<form id="af" class="row"><input name="e" type="email" autocomplete="email" maxlength="254" placeholder="you@email.com" aria-label="Email" required value="${esc(authEmail)}" style="flex:1 1 100%">
+<input name="pw" type="password" autocomplete="${authStep === 'up' ? 'new-password' : 'current-password'}" minlength="8" maxlength="72" placeholder="Password (8+ characters)" aria-label="Password" required style="flex:1 1 100%">
 <button class="pri">${authStep === 'up' ? 'Create account' : 'Sign in'}</button><button type="button" class="ghost" data-act="authmode">${authStep === 'up' ? 'I already have an account' : 'Create an account'}</button></form>
-${authMsg ? `<p class="note" role="status">${authMsg}</p>` : ''}${authStep === 'up' ? '<p class="note">Save your password somewhere safe. There is no password reset yet.</p>' : ''}</div>`;
+${authMsg ? `<p class="note" role="status">${authMsg}</p>` : ''}${authStep === 'in' ? '<p style="margin:14px 0 0"><button type="button" class="ghost sm" data-act="forgot" style="margin:0">Forgot password?</button></p>' : ''}</div>`;
+
+// Asks Supabase to email a reset link. The answer is the same whether or not the account exists, so nobody can test addresses here.
+async function sendReset(email){
+  authEmail = str(email, 254).trim();
+  if (Date.now() - lastSend < 4000) { authMsg = 'Please wait a few seconds and try again.'; return render(); }
+  lastSend = Date.now(); authMsg = 'Please wait…'; render();
+  try {
+    const {error} = await tempClient().auth.resetPasswordForEmail(authEmail, {redirectTo:location.origin + location.pathname});
+    const c = error ? String(error.code || '') + ' ' + error.message : '';
+    authMsg = !error ? 'If that email has an account, a reset link is on its way. It can take a few minutes, so check your spam folder too.'
+      : /not.authorized/i.test(c) ? 'Reset emails do not work for this address yet. Ask the person who runs FitTrack for help.'
+      : /security purposes|only request this/i.test(c) ? 'A link was requested a moment ago. Wait a minute and try again.'
+      : /rate.?limit/i.test(c) || error.status === 429 ? 'Too many reset emails were sent. Try again in an hour.'
+      : navigator.onLine ? 'The reset email could not be sent. Try again later.' : 'You are offline.';
+  } catch(e) { authMsg = navigator.onLine ? 'Something went wrong. Try again.' : 'You are offline.'; }
+  render();
+}
+// The page a reset link opens. The link is only kept in memory, so it is gone after a reload.
+V.pw = () => `<div class="pwp"><h2>Choose a new password</h2><div class="card"><form id="np" class="row">
+<input name="a" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="New password (8+ characters)" aria-label="New password" required style="flex:1 1 100%">
+<input name="b" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="Repeat the new password" aria-label="Repeat the new password" required style="flex:1 1 100%">
+<button class="pri">Save new password</button><button type="button" class="ghost" data-act="pwx">Cancel</button></form><p class="note" id="npm" role="status" hidden></p></div></div>`;
+// Back to the account form: on the welcome page for a first visit, otherwise in Settings.
+function toAccount(step, msg){ recov = null; authStep = step; authMsg = msg; view = welFirst ? 'wel' : 'set'; render(); const f = $('#af') || $('[data-act=signout]'); if (f) f.scrollIntoView({block:'center'}); }
+async function newPass(form){
+  const f = Object.fromEntries(new FormData(form)), say = m => { const p = $('#npm'); if (p) { p.textContent = m; p.hidden = false; } }, btn = form.querySelector('.pri');
+  if (!recov || btn.disabled) return; if (f.a !== f.b) return say('The two passwords are not the same.');
+  btn.disabled = true; say('Please wait…');
+  try {
+    const c = tempClient(), s1 = await c.auth.setSession({access_token:recov.at, refresh_token:recov.rt});
+    if (s1.error) { if (!navigator.onLine || s1.error.name === 'AuthRetryableFetchError') { say('Could not connect. Try again.'); btn.disabled = false; return; } return toAccount('forgot', LINKOLD); }
+    const {error} = await c.auth.updateUser({password:f.a});
+    if (error) { const m = String(error.code || '') + ' ' + error.message; btn.disabled = false;
+      return say(/same_password|different from/i.test(m) ? 'That is already your password. Choose a different one, or go back and sign in with it.' : /weak|short|least/i.test(m) ? 'That password is too weak. Use a longer, unique one.' : 'The password could not be changed. Try again.'); }
+    authEmail = str(obj(obj(s1.data).user).email, 254);
+    if (user) { recov = null; view = 'set'; render(); toast('Password changed'); } else toAccount('in', 'Password changed. Sign in with your new password, here or in your home screen app.');
+  } catch(e) { say(navigator.onLine ? 'Something went wrong. Try again.' : 'You are offline.'); btn.disabled = false; }
+}
+const LINKOLD = 'That reset link is too old or was already used. Send yourself a new one.';
 
 // ---------- Compete: leagues with friends ----------
 // Kept apart from your saved data on purpose. This only READS your workout log (S.log). It never writes to S,
@@ -1272,6 +1327,7 @@ document.addEventListener('click', e => {
   render(); scrollTo(0, 0);
 });
 if (!lsGet(WELK) && !meta.uid && pristine()) { welFirst = true; view = 'wel'; resumeY = 0; authStep = standalone() ? 'in' : 'up'; }   // the home-screen app is usually opened by someone who already has an account
+if (recov && sb) { resumeY = 0; if (recov.bad) { authStep = 'forgot'; authMsg = LINKOLD; if (!welFirst) view = 'set'; recov = null; setTimeout(() => { toast('That reset link no longer works'); const f = $('#af'); if (f) f.scrollIntoView({block:'center'}); }, 400); } else view = 'pw'; }   // opened from a password reset email
 
 
 render();

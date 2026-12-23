@@ -382,3 +382,5 @@ body.rest-on #toast{bottom:calc(176px + env(safe-area-inset-bottom))}
 .welc aside{display:none}.welc .wrap{padding-bottom:40px}
 @media(min-width:720px){.wh{grid-template-columns:1.25fr 1fr}}
 @media(min-width:860px){.welc .wrap{margin:0 auto;max-width:980px}.welc main{max-width:none}}
+/* new password page */
+.pwp{max-width:440px;margin:8vh auto 0}
