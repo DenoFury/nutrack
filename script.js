@@ -158,7 +158,7 @@ const num = (n, ph, extra = '') => `<input name="${n}" type="number" min="0" ste
 const V = {
   dash(){
     const g = S.goals, k = kc(cur), w = wt(cur), ex = plan(), t = sum(ex, e => e.s.length), d = sum(ex, e => dn(cur, e)), left = g.kcal - k, hd = S.hdone[cur] || [], hn = S.habits.filter(h => hd.includes(h.id)).length;
-    return `<div class="grid">
+    return `<div class="grid">${weekSummary()}
 <div class="card"><h3>Calories</h3>${ring(pct(k,g.kcal), left<0?'var(--bad)':'var(--kcal)', Math.abs(left), left<0?'kcal over':'kcal left')}
 <p class="det">${k} eaten of ${g.kcal}<br>P ${Math.round(tot(cur,'p'))}/${g.protein}, C ${Math.round(tot(cur,'cb'))}/${g.carbs}, F ${Math.round(tot(cur,'f'))}/${g.fat} g</p></div>
 <div class="card"><h3>Water</h3>${ring(pct(w,g.water), 'var(--water)', +(w/1000).toFixed(2), 'of ' + +(g.water/1000).toFixed(2) + ' L', 'wr')}
@@ -579,6 +579,29 @@ const streakCard = () => {
   const st = (v, l) => `<div class="stk"><b>${v}</b><small>${l}</small></div>`;
   return `<div class="card"><h3>Streaks</h3><div class="stks">${st(f, f === 1 ? 'day of food logged' : 'days of food logged in a row')}${st(tw, tw === 1 ? 'workout this week' : 'workouts this week')}${st(w, w === 1 ? 'week with a workout' : 'weeks in a row with a workout')}</div></div>`;
 };
+// Weekly summary: last Monday-to-Sunday at a glance, shown on the Overview until you tap "Got it".
+const SUMK = 'fittrack-sum';
+function weekSummary(){
+  const today = iso(new Date()), ws = add(add(today, -wd(today)), -7), ds = [...Array(7)].map((_, i) => add(ws, i));
+  if (lsGet(SUMK) === ws) return '';
+  const tr = ds.filter(trained), food = ds.filter(d => kc(d) > 0);
+  if (!tr.length && !food.length) return '';
+  let sets = 0, vol = 0; const mu = {};
+  ds.forEach(d => Object.values(S.log[d] || {}).forEach(x => x.s.forEach(s => { if (!s.d) return; vol += s.kg * s.reps; if (!s.dp) { sets++; if (x.m) mu[x.m] = (mu[x.m] || 0) + 1; } })));
+  const ix = prIndex(), prs = [];
+  Object.values(ix).forEach(r => { const days = Object.keys(r.days).sort(); days.filter(d => d >= ws && d <= ds[6]).forEach(d => {
+    const before = days.filter(x => x < d).flatMap(x => r.days[x].map(e1)); if (before.length && Math.max(...r.days[d].map(e1)) > Math.max(...before) && !prs.includes(r.n)) prs.push(r.n); }); });
+  const avg = L => L.length ? sum(L, x => x) / L.length : 0, bwIn = (a, b) => Object.keys(S.bw).filter(d => d >= a && d <= b).map(d => S.bw[d]);
+  const w1 = bwIn(ws, ds[6]), w0 = bwIn(add(ws, -7), add(ws, -1)), dw = w1.length && w0.length ? rd1(avg(w1) - avg(w0)) : null;
+  const topM = Object.keys(mu).sort((a, b) => mu[b] - mu[a])[0], kAvg = Math.round(avg(food.map(kc))), pAvg = Math.round(avg(food.map(d => tot(d, 'p'))));
+  const st = (v, l) => `<div class="stk"><b>${v}</b><small>${l}</small></div>`;
+  return `<div class="card wide sumc"><div class="sh"><h3>Your week · ${esc(sd(ws))} to ${esc(sd(ds[6]))}</h3><button class="ghost sm" data-act="sumx" data-w="${ws}">Got it</button></div>
+<div class="stks">${st(tr.length, tr.length === 1 ? 'workout' : 'workouts')}${st(sets, 'work sets')}${st(Math.round(vol).toLocaleString('en-GB'), 'kg lifted')}</div>
+<ul class="sum">${prs.length ? `<li>🏆 <b>${prs.length} ${prs.length === 1 ? 'PR' : 'PRs'}</b>: ${prs.slice(0, 3).map(esc).join(', ')}${prs.length > 3 ? ' and more' : ''}</li>` : ''}
+${topM ? `<li>💪 Most trained: <b>${topM}</b> (${mu[topM]} sets)</li>` : ''}
+${food.length ? `<li>🍽️ About <b>${kAvg.toLocaleString('en-GB')} kcal</b> and <b>${pAvg} g protein</b> a day on ${food.length} logged ${food.length === 1 ? 'day' : 'days'} (goal ${S.goals.kcal.toLocaleString('en-GB')} kcal, ${S.goals.protein} g)</li>` : ''}
+${dw !== null ? `<li>⚖️ Weight ${dw > 0 ? 'up' : dw < 0 ? 'down' : 'steady'}${dw ? ' <b>' + Math.abs(dw) + ' kg</b>' : ''} on the week before (average ${rd1(avg(w1))} kg)</li>` : ''}</ul></div>`;
+}
 // Quick add your saved foods and meals from the Overview, into the meal that fits the time of day
 const quickCard = () => { if (!S.saved.length) return ''; const c = CATS[defMeal()];
   return `<div class="card"><div class="sh"><h3>Quick add</h3><span>to ${c}</span></div>` + S.saved.slice(-6).reverse().map(x => `<div class="li"><div class="g">${esc(x.n)}<small>${Math.round(sum(x.items, i => i.kcal))} kcal, P ${Math.round(sum(x.items, i => i.p || 0))}</small></div><button class="ghost" data-act="qadd" data-id="${x.id}" aria-label="Add ${esc(x.n)} to ${c}">+ Add</button></div>`).join('') + '</div>'; };
@@ -633,7 +656,7 @@ document.addEventListener('click', e => {
   else if (a === 'hab') { const h = S.hdone[cur] || (S.hdone[cur] = []), i = h.indexOf(D.id); i < 0 ? h.push(D.id) : h.splice(i, 1); }
   else if (a === 'delh') S.habits = S.habits.filter(h => h.id !== D.id);
   else if (a === 'set') { const m = S.done[cur] || (S.done[cur] = {}), v = m[D.id] || (m[D.id] = []); v[+D.i] = !v[+D.i]; logEx(x);
-    if (v[+D.i]) { sesMark(); if (restDue(x, +D.i)) startRest(); const q = x.s[+D.i]; if (prAt(x, +D.i)) { toast('New personal record! ' + x.name + ' ' + kgOf(x, +D.i) + ' kg × ' + q.reps); fx.push([`.chip[data-id="${D.id}"][data-i="${D.i}"]`, 'burst']); } } }
+    if (v[+D.i]) { sesMark(); if (restDue(x, +D.i)) startRest(); const q = x.s[+D.i]; if (prAt(x, +D.i)) { toast('New personal record! ' + x.name + ' ' + kgOf(x, +D.i) + ' kg × ' + q.reps); if (cur === iso(new Date())) lgEvent('pr', {e:x.name, kg:kgOf(x, +D.i), reps:q.reps}, 'pr:' + cur + ':' + exKey(x.name).slice(0, 30) + ':' + kgOf(x, +D.i) + 'x' + q.reps); fx.push([`.chip[data-id="${D.id}"][data-i="${D.i}"]`, 'burst']); } } }
   else if (a === 'addset') { if (x.s.length >= MAXS) return toast('That is the most sets one exercise can have'); const b = x.s.filter(s => !s.dp).pop() || x.s[0]; x.s.push({kg:b.kg, reps:b.reps, dp:false}); logEx(x); }
   else if (a === 'delset') { if (x.s.length > 1) { x.s.pop(); const v = (S.done[cur] || {})[x.id]; if (v) v.length = Math.min(v.length, x.s.length); logEx(x); } }
   else if (a === 'adddrop') {   // goes after this set and any drops already chained to it, 25% lighter than the one before
@@ -671,6 +694,7 @@ document.addEventListener('click', e => {
   else if (a === 'dlstart') { S.dl = cur; toast('Deload week started'); }
   else if (a === 'dlend') { S.dl = ''; toast('Deload ended. Back to your normal weights.'); }
   else if (a === 'qadd') { const sv = S.saved.find(s => s.id === D.id); if (!sv) return; putItems(sv.items, CATS[defMeal()]); toast('Added to ' + CATS[defMeal()]); }
+  else if (a === 'sumx') { if (DATE.test(String(D.w))) lsSet(SUMK, D.w); render(); return; }
   else if (a === 'smartk') { const v = +D.v; if (v >= 1200 && v <= 6000) { S.goals.kcal = v; toast('Calorie goal set to ' + v); } }
   else if (a === 'delr') { if (!confirm('Delete the routine "' + rt().name + '"?')) return; S.routines = S.routines.filter(y => y !== rt()); }
   else if (a === 'syncnow') { meta.dirty ? push() : pull(); return; }
@@ -682,6 +706,7 @@ document.addEventListener('click', e => {
     l.download = 'fittrack-backup-' + iso(new Date()) + '.json'; l.click(); return;
   }
   else if (a === 'reset') { if (!confirm('Delete all your data? This cannot be undone.')) return; S = fresh(); toast('All data deleted'); }
+  if (a === 'set' || a === 'done') lgWorkoutCheck();
   if (a === 'set' || a === 'done' || a === 'water' || a === 'hab') {
     navigator.vibrate && navigator.vibrate(8);
     const q = `[data-id="${D.id}"]`, full = x && dn(cur, x) >= x.s.length;
@@ -854,24 +879,40 @@ if (sb) {
 // ---------- Compete: leagues with friends ----------
 // Kept apart from your saved data on purpose. This only READS your workout log (S.log). It never writes to S,
 // the app_state table or the sync code, and it keeps its own small settings under its own storage key.
-const LGK = 'fittrack-league', UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, WIN = 3;
+// Parts marked "v2" need league-upgrade.sql in Supabase. Without it they stay hidden and the rest works as before.
+const LGK = 'fittrack-league', UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, WIN = 3, EMO = ['💪', '🔥', '👏'];
+const MODES = {vol:'Total kg', sets:'Most sets', days:'Most workouts', imp:'Most improved'};
+const okMode = m => !!MODES[m] || (/^m:/.test(m) && MUS.includes(m.slice(2)));
+const modeName = m => MODES[m] || (okMode(m) ? m.slice(2) + ' week' : MODES.vol);
+const modeHow = m => m === 'sets' ? 'the most finished sets' : m === 'days' ? 'the most workouts (days with at least one finished set)' : m === 'imp' ? 'the biggest % jump in total kg compared with their own average of the 4 weeks before'
+  : okMode(m) && m.startsWith('m:') ? 'the most kg × reps on ' + m.slice(2) : 'the most total weight lifted (kg × reps of every finished set)';
 const hsh = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); };
-const lgPref = (() => { const p = obj(lsGet(LGK)); return {sel:String(p.sel || '').slice(0, 40), nick:str(p.nick, 20), h:dict(p.h, k => k.length < 80, v => String(v).slice(0, 20))}; })();
-const lgSave = () => { const ks = Object.keys(lgPref.h); if (ks.length > 40) ks.slice(0, ks.length - 40).forEach(k => delete lgPref.h[k]); lsSet(LGK, lgPref); };
-const lgNew = () => ({uid:'', state:'idle', err:'', setup:false, list:[], mem:{}, wk:{}, week:0, busy:false, making:'', at:0, fail:0, msg:'', keep:null});
+const evBody = (kind, b) => { b = obj(b); return kind === 'pr' ? {e:str(b.e, 40), kg:Math.min(pos(b.kg), 1000), reps:Math.min(pos(b.reps), 100)} : {r:str(b.r, 40), sets:Math.min(pos(b.sets), 500), vol:Math.min(pos(b.vol), 1e7)}; };
+const cleanQ = e => { e = obj(e); const k = str(e.k, 80); return (e.kind === 'pr' || e.kind === 'workout') && k ? {kind:e.kind, body:evBody(e.kind, e.body), k, t:nn(e.t)} : null; };
+const lgPref = (() => { const p = obj(lsGet(LGK)); return {sel:String(p.sel || '').slice(0, 40), nick:str(p.nick, 20), h:dict(p.h, k => k.length < 80, v => String(v).slice(0, 20)),
+  pj:String(p.pj || '').toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 12), vs:dict(p.vs, k => UUID.test(k), v => UUID.test(String(v)) ? String(v) : ''),
+  q:arr(p.q).map(cleanQ).filter(Boolean).slice(-20), sent:arr(p.sent).map(x => str(x, 80)).slice(-60)}; })();
+const lgSave = () => { const ks = Object.keys(lgPref.h); if (ks.length > 60) ks.slice(0, ks.length - 60).forEach(k => delete lgPref.h[k]); lsSet(LGK, lgPref); };
+const lgNew = () => ({uid:'', state:'idle', err:'', setup:false, v2:false, feedOk:false, list:[], mem:{}, wk:{}, feed:{}, rx:{}, week:0, busy:false, making:'', at:0, fail:0, msg:'', keep:null});
 let LEA = lgNew(), lgTm = 0;
 const weekOf = d => add(d, -wd(d)), vOf = s => s.kg * s.reps || s.reps, fmtCode = c => c.replace(/(.{4})(?=.)/g, '$1-');
 
+// Invite link: ?join=CODE opens Compete with the code filled in. The code is taken out of the address straight away.
+{ try { const P = new URLSearchParams(location.search);
+  if (P.has('join')) { const c = String(P.get('join') || '').toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 12); if (c.length === 12) { lgPref.pj = c; lgSave(); view = 'lg'; }
+    P.delete('join'); const q = P.toString(); history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash); } } catch(e) {} }
+
 // Totals for one Monday-to-Sunday week, worked out from the log on this device (same maths as your Progress heat map).
 function myWeek(ws){
-  const m = {}; let vol = 0, sets = 0;
-  for (let i = 0; i < 7; i++) Object.values(S.log[add(ws, i)] || {}).forEach(x => x.s.forEach(s => {
-    if (!s.d) return; const v = vOf(s); vol += v; sets++;
-    if (MUS.includes(x.m)) { const o = m[x.m] || (m[x.m] = {v:0, n:0}); o.v += v; o.n++; } }));
+  const m = {}; let vol = 0, sets = 0, days = 0;
+  for (let i = 0; i < 7; i++) { let any = false; Object.values(S.log[add(ws, i)] || {}).forEach(x => x.s.forEach(s => {
+    if (!s.d) return; any = true; const v = vOf(s); vol += v; sets++;
+    if (MUS.includes(x.m)) { const o = m[x.m] || (m[x.m] = {v:0, n:0}); o.v += v; o.n++; } })); if (any) days++; }
   Object.values(m).forEach(o => { o.v = Math.min(Math.round(o.v), 1e8); });
-  return {muscles:m, vol:Math.min(Math.round(vol), 1e8), sets:Math.min(sets, 5000)};
+  return {muscles:m, vol:Math.min(Math.round(vol), 1e8), sets:Math.min(sets, 5000), days};
 }
 const lgMissing = e => { e = obj(e); return /PGRST20[25]|42P01|42883/.test(String(e.code)) || /schema cache|does not exist|could not find/i.test(String(e.message)); };
+const lgColMissing = e => { e = obj(e); return /42703|PGRST204/.test(String(e.code)) || /column .*(does not exist|not find)/i.test(String(e.message)); };
 function lgMsg(e){
   const m = String(obj(e).message || ''), c = String(obj(e).code || '');
   if (lgMissing(e)) { LEA.setup = true; return 'Compete is not set up in your database yet.'; }
@@ -884,7 +925,9 @@ function lgMsg(e){
 // Everything that comes back from the server is treated as untrusted: known fields only, numbers clamped.
 const lgClean = r => { r = obj(r); const m = {}, mu = obj(r.muscles);
   MUS.forEach(k => { const o = obj(mu[k]); if (pos(o.v) > 0 || pos(o.n) > 0) m[k] = {v:Math.min(pos(o.v), 1e8), n:Math.min(pos(o.n), 5000)}; });
-  return {u:String(r.user_id), w:String(r.week), vol:Math.min(pos(r.vol), 1e8), sets:Math.min(pos(r.sets), 5000), m}; };
+  return {u:String(r.user_id), w:String(r.week), vol:Math.min(pos(r.vol), 1e8), sets:Math.min(pos(r.sets), 5000), days:Math.min(pos(r.days), 7), m}; };
+const evClean = r => { r = obj(r); const kind = r.kind === 'pr' ? 'pr' : r.kind === 'workout' ? 'workout' : ''; const at = Date.parse(r.created_at);
+  return kind && UUID.test(String(r.id)) && UUID.test(String(r.user_id)) ? {id:String(r.id), u:String(r.user_id), kind, body:evBody(kind, r.body), at:Number.isFinite(at) ? at : 0} : null; };
 
 // Only one load runs at a time. Asking while one runs gives you that same load to wait on, instead of nothing.
 let lgP = null;
@@ -898,18 +941,37 @@ const lgReload = async () => { if (lgP) await lgP; return leagueLoad(); };
 async function leagueLoad0(silent){
   LEA.busy = true; LEA.uid = user.id; if (!silent) { LEA.state = 'loading'; if (view === 'lg') render(); }
   try {
-    const q = await sb.from('league_members').select('league_id,nick,joined_at,leagues(id,name,code)').eq('user_id', user.id).order('joined_at');
+    const mine = cols => sb.from('league_members').select('league_id,nick,joined_at,leagues(' + cols + ')').eq('user_id', user.id).order('joined_at');
+    let q = await mine('id,name,code,mode,created_by'), v2 = true;
+    if (q.error && lgColMissing(q.error)) { v2 = false; q = await mine('id,name,code'); }   // upgrade not run yet: work as before
     if (q.error) throw q.error;
-    LEA.list = arr(q.data).map(r => { r = obj(r); const l = obj(r.leagues); return {id:String(r.league_id), nick:str(r.nick, 20), name:str(l.name, 40), code:String(l.code || '').replace(/[^0-9A-F]/g, '').slice(0, 12)}; }).filter(l => UUID.test(l.id) && l.name);
+    LEA.v2 = v2;
+    LEA.list = arr(q.data).map(r => { r = obj(r); const l = obj(r.leagues), md = String(l.mode || 'vol');
+      return {id:String(r.league_id), nick:str(r.nick, 20), name:str(l.name, 40), code:String(l.code || '').replace(/[^0-9A-F]/g, '').slice(0, 12), mode:v2 && okMode(md) ? md : 'vol', own:String(l.created_by || '') === user.id}; })
+      .filter(l => UUID.test(l.id) && l.name);
     if (!LEA.list.some(l => l.id === lgPref.sel)) lgPref.sel = LEA.list.length ? LEA.list[0].id : '';
     const id = lgPref.sel;
     if (id) {
       const [m, w] = await Promise.all([
         sb.from('league_members').select('user_id,nick').eq('league_id', id),
-        sb.from('league_weeks').select('user_id,week,muscles,vol,sets').eq('league_id', id).gte('week', add(weekOf(iso(new Date())), -77)).limit(1000)]);
+        sb.from('league_weeks').select('user_id,week,muscles,vol,sets' + (v2 ? ',days' : '')).eq('league_id', id).gte('week', add(weekOf(iso(new Date())), -77)).limit(1000)]);
       if (m.error) throw m.error; if (w.error) throw w.error;
       LEA.mem[id] = Object.fromEntries(arr(m.data).filter(r => UUID.test(String(obj(r).user_id))).map(r => [r.user_id, str(r.nick, 20)]));
       LEA.wk[id] = arr(w.data).map(lgClean).filter(r => UUID.test(r.u) && DATE.test(r.w));
+      LEA.feedOk = false;
+      if (v2) {   // the feed never blocks the rest of Compete: if it fails, it is just hidden
+        try {
+          const [ev, rx] = await Promise.all([
+            sb.from('league_events').select('id,user_id,kind,body,created_at').eq('league_id', id).order('created_at', {ascending:false}).limit(30),
+            sb.from('league_reactions').select('event_id,user_id,emoji').eq('league_id', id).limit(3000)]);
+          if (!ev.error && !rx.error) {
+            LEA.feed[id] = arr(ev.data).map(evClean).filter(Boolean);
+            const R = {}; arr(rx.data).forEach(r => { r = obj(r); if (!UUID.test(String(r.event_id)) || !UUID.test(String(r.user_id)) || !EMO.includes(r.emoji)) return;
+              const o = R[r.event_id] || (R[r.event_id] = {}); (o[r.emoji] = o[r.emoji] || []).push(String(r.user_id)); });
+            LEA.rx[id] = R; LEA.feedOk = true;
+          }
+        } catch(e) {}
+      }
     }
     LEA.state = 'ready'; LEA.setup = false; LEA.err = ''; LEA.at = Date.now(); lgSave();
   } catch(e) { LEA.err = lgMsg(e); LEA.state = 'error'; LEA.at = Date.now(); }
@@ -920,16 +982,35 @@ async function leagueLoad0(silent){
 
 // Publishing: when this week's (or last week's) totals changed, send them to each league, a few seconds after the change.
 const lgJobs = () => { const out = []; if (!user || LEA.state !== 'ready') return out; const w0 = weekOf(iso(new Date()));
-  [w0, add(w0, -7)].forEach(ws => { const st = myWeek(ws), h = hsh(JSON.stringify(st));
+  [w0, add(w0, -7)].forEach(ws => { const st = myWeek(ws), h = hsh(JSON.stringify(st) + (LEA.v2 ? '2' : ''));
     LEA.list.forEach(l => { const k = user.id.slice(0, 8) + l.id.slice(0, 8) + ws; if (lgPref.h[k] !== h && (st.sets > 0 || k in lgPref.h)) out.push({l, ws, st, h, k}); }); });
   return out; };
-function lgSoon(){ if (lgTm || Date.now() - LEA.fail < 60000 || !lgJobs().length) return; lgTm = setTimeout(lgPublish, 2500); }
+// Feed posts wait in a small queue until Compete is loaded, then go to every league you are in. Old ones expire.
+const lgQueue = () => { const n = Date.now(); lgPref.q = lgPref.q.filter(e => n - e.t < 3 * 864e5); return LEA.state === 'ready' && LEA.v2 && LEA.feedOk && LEA.list.length ? lgPref.q : []; };
+function lgSoon(){ if (lgTm || Date.now() - LEA.fail < 60000 || (!lgJobs().length && !lgQueue().length)) return; lgTm = setTimeout(lgPublish, 2500); }
 async function lgPublish(){
   lgTm = 0; if (!sb || !user || LEA.state !== 'ready') return; let ok = false;
   for (const j of lgJobs()) {
-    try { const r = await sb.from('league_weeks').upsert({league_id:j.l.id, user_id:user.id, week:j.ws, muscles:j.st.muscles, vol:j.st.vol, sets:j.st.sets}, {onConflict:'league_id,user_id,week'});
+    try { const row = {league_id:j.l.id, user_id:user.id, week:j.ws, muscles:j.st.muscles, vol:j.st.vol, sets:j.st.sets}; if (LEA.v2) row.days = j.st.days;
+      const r = await sb.from('league_weeks').upsert(row, {onConflict:'league_id,user_id,week'});
       if (r.error) throw r.error; lgPref.h[j.k] = j.h; ok = true; } catch(e) { LEA.fail = Date.now(); break; } }
-  if (ok) { lgSave(); if (view === 'lg') leagueLoad(true); }
+  for (const ev of lgQueue().slice()) {
+    try {
+      for (const l of LEA.list) { const r = await sb.from('league_events').upsert({league_id:l.id, user_id:user.id, kind:ev.kind, body:ev.body, k:ev.k}, {onConflict:'league_id,user_id,k', ignoreDuplicates:true}); if (r.error) throw r.error; }
+      lgPref.q = lgPref.q.filter(x => x.k !== ev.k); ok = true;
+    } catch(e) { LEA.fail = Date.now(); break; }
+  }
+  if (ok) { lgSave(); if (view === 'lg') leagueLoad(true); else LEA.at = 0; }   // not on Compete: refresh the moment you open it
+}
+// Called by Training when you set a PR or finish the whole routine. Only posts about today, and each thing only once.
+function lgEvent(kind, body, k){
+  try { if (!sb || !user || lgPref.sent.includes(k)) return; lgPref.sent = [...lgPref.sent, k].slice(-60);
+    lgPref.q = [...lgPref.q.filter(e => e.k !== k), {kind, body:evBody(kind, body), k, t:Date.now()}].slice(-20); lgSave(); lgSoon(); } catch(e) {}
+}
+function lgWorkoutCheck(){
+  try { const today = iso(new Date()), r = rt(); if (cur !== today || !r || !r.ex.length || !r.ex.every(e => dn(cur, e) >= e.s.length)) return;
+    const L = Object.values(S.log[cur] || {}), sets = sum(L, x => x.s.filter(s => s.d).length), vol = Math.round(sum(L, x => sum(x.s.filter(s => s.d), vOf)));
+    lgEvent('workout', {r:r.name, sets, vol}, 'wo:' + cur + ':' + r.id); } catch(e) {}
 }
 // Called at the end of every redraw. Cheap, and it can never break the app.
 function leagueTick(){
@@ -938,7 +1019,7 @@ function leagueTick(){
     if (!sb || !user) return;
     if (LEA.uid && LEA.uid !== user.id) LEA = lgNew();
     const n = Date.now(), on = view === 'lg';
-    if (!LEA.busy && ((LEA.state === 'idle' && (on || lgPref.sel)) || (on && LEA.state === 'ready' && n - LEA.at > 30000) || (on && LEA.state === 'error' && n - LEA.at > 60000))) leagueLoad(!(on && LEA.state === 'idle'));
+    if (!LEA.busy && ((LEA.state === 'idle' && (on || lgPref.sel || lgPref.q.length)) || (on && LEA.state === 'ready' && n - LEA.at > 30000) || (on && LEA.state === 'error' && n - LEA.at > 60000))) leagueLoad(!(on && LEA.state === 'idle'));
     else if (LEA.state === 'ready') lgSoon();
   } catch(e) {}
 }
@@ -947,14 +1028,44 @@ function leagueTick(){
 function lgRows(l){
   const w0 = weekOf(iso(new Date())), rows = (LEA.wk[l.id] || []).slice();
   [w0, add(w0, -7)].forEach(ws => { const st = myWeek(ws); if (st.sets <= 0) return;
-    const i = rows.findIndex(r => r.u === user.id && r.w === ws), row = {u:user.id, w:ws, vol:st.vol, sets:st.sets, m:st.muscles}; if (i < 0) rows.push(row); else rows[i] = row; });
+    const i = rows.findIndex(r => r.u === user.id && r.w === ws), row = {u:user.id, w:ws, vol:st.vol, sets:st.sets, days:st.days, m:st.muscles}; if (i < 0) rows.push(row); else rows[i] = row; });
   return rows;
 }
+// Score of one row under a league's scoring. Most improved compares with that person's own average of the 4 weeks before.
+function lgScore(rows, r, mode){
+  if (!r || !(r.sets > 0)) return null;
+  if (mode === 'sets') return r.sets; if (mode === 'days') return r.days || 0;
+  if (mode === 'imp') { const prev = rows.filter(x => x.u === r.u && x.w < r.w && x.w >= add(r.w, -28) && x.vol > 0); if (!prev.length) return null;
+    const base = sum(prev, x => x.vol) / prev.length; return base > 0 ? Math.round((r.vol / base - 1) * 100) : null; }
+  if (mode.startsWith('m:')) return (r.m[mode.slice(2)] || {v:0}).v;
+  return r.vol;
+}
+const lgShow = (mode, v) => v === null ? 'new' : mode === 'sets' ? v + ' sets' : mode === 'days' ? v + (v === 1 ? ' workout' : ' workouts') : mode === 'imp' ? (v > 0 ? '+' : '') + v + '%' : lgFmt(v) + ' kg';
 // The winner of a finished week gets WIN points (a tie shares them). A week only counts if at least two people trained.
-function lgWinners(rows, w){ const L = rows.filter(r => r.w === w && r.vol > 0); if (L.length < 2) return []; const mx = Math.max(...L.map(r => r.vol)); return L.filter(r => r.vol === mx).map(r => r.u); }
-function lgPoints(rows){
-  const w0 = weekOf(iso(new Date())), pts = {}; [...new Set(rows.map(r => r.w))].filter(w => w < w0).forEach(w => lgWinners(rows, w).forEach(u => { pts[u] = (pts[u] || 0) + WIN; }));
+function lgWinners(rows, w, mode){
+  const L = rows.filter(r => r.w === w && r.sets > 0); if (L.length < 2) return [];
+  const S2 = L.map(r => [r.u, lgScore(rows, r, mode)]).filter(([, s]) => s !== null && (mode === 'imp' || s > 0)); if (!S2.length) return [];
+  const mx = Math.max(...S2.map(([, s]) => s)); return S2.filter(([, s]) => s === mx).map(([u]) => u);
+}
+function lgPoints(rows, mode){
+  const w0 = weekOf(iso(new Date())), pts = {}; [...new Set(rows.map(r => r.w))].filter(w => w < w0).forEach(w => lgWinners(rows, w, mode).forEach(u => { pts[u] = (pts[u] || 0) + WIN; }));
   return pts;
+}
+// Ranking of one week, best first, people who did not train left out.
+const lgRank = (rows, w, mode) => rows.filter(r => r.w === w && r.sets > 0).map(r => ({u:r.u, s:lgScore(rows, r, mode)})).sort((a, b) => (b.s ?? -1e9) - (a.s ?? -1e9)).map(x => x.u);
+// Badges, worked out from the weekly totals everyone in the league can already see.
+const BADGES = [['🏁', 'First workout'], ['🔥', '4 weeks in a row'], ['🏋️', '100,000 kg in 4 weeks'], ['👑', 'Won a week'], ['⚔️', 'Beat your rival (the person just above you the week before)']];
+function lgBadges(rows, mode, ids){
+  const w0 = weekOf(iso(new Date())), weeks = [...new Set(rows.map(r => r.w))].sort(), out = {};
+  ids.forEach(u => { const my = Object.fromEntries(rows.filter(r => r.u === u && r.sets > 0).map(r => [r.w, r])), b = new Set();
+    if (Object.keys(my).length) b.add(0);
+    const span = w => [0, 7, 14, 21].map(d => my[add(w, -d)]);
+    Object.keys(my).forEach(w => { const s = span(w); if (s.every(Boolean)) b.add(1); if (sum(s, r => r ? r.vol : 0) >= 1e5) b.add(2); });
+    weeks.filter(w => w < w0).forEach(w => { if (lgWinners(rows, w, mode).includes(u)) b.add(3);
+      const prev = lgRank(rows, add(w, -7), mode), i = prev.indexOf(u); if (i > 0 && my[w]) { const riv = rows.find(r => r.u === prev[i - 1] && r.w === w), a = lgScore(rows, my[w], mode), c = riv ? lgScore(rows, riv, mode) : null;
+        if (a !== null && (c === null || a > c)) b.add(4); } });
+    out[u] = [...b].sort().map(i => BADGES[i]); });
+  return out;
 }
 // A body for one person. Each muscle is coloured against the best in the league that week.
 function lgFigure(m, mx, nick){
@@ -966,48 +1077,85 @@ function lgFigure(m, mx, nick){
 const lgFmt = n => Math.round(n).toLocaleString('en-GB');
 const lgCard = (t, body) => `<div class="card"><h3>${t}</h3>${body}</div>`;
 const lgNick = () => esc(lgPref.nick || '');
+const ago = t => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + ' min ago' : s < 86400 ? Math.floor(s / 3600) + ' h ago' : Math.floor(s / 86400) + (s < 172800 ? ' day ago' : ' days ago'); };
 const lgForms = () => { const k = LEA.keep, v = (id, f) => k && k.id === id ? esc(str(obj(k.d)[f], 40)) : '';
   return `${LEA.msg ? `<p class="note" role="alert" style="margin:0 0 10px;color:var(--bad)">${esc(LEA.msg)}</p>` : ''}
+${lgPref.pj ? `<div class="hint" style="margin:0 0 12px"><span>You were invited to a league. Pick a nickname and tap <b>Join</b>.</span><button class="ghost sm" data-lg="pjx">Not now</button></div>` : ''}
 <h4 class="lgh">Create a league</h4><form id="lc" class="row"><input name="n" maxlength="40" placeholder="League name, e.g. Gym Bros" required style="flex:1 1 100%" value="${v('lc', 'n')}" aria-label="League name">
 <input name="k" maxlength="20" placeholder="Your nickname" required style="flex:1 1 140px" value="${v('lc', 'k') || lgNick()}" aria-label="Your nickname"><button class="pri" ${LEA.making ? "disabled" : ""}>${LEA.making === "lc" ? "Creating…" : "Create"}</button></form>
-<h4 class="lgh">Join with an invite code</h4><form id="lj" class="row"><input name="c" maxlength="20" placeholder="Invite code" required autocomplete="off" autocapitalize="characters" spellcheck="false" style="flex:1 1 100%" value="${v('lj', 'c')}" aria-label="Invite code">
+<h4 class="lgh">Join with an invite code</h4><form id="lj" class="row"><input name="c" maxlength="20" placeholder="Invite code" required autocomplete="off" autocapitalize="characters" spellcheck="false" style="flex:1 1 100%" value="${v('lj', 'c') || (lgPref.pj ? fmtCode(lgPref.pj) : '')}" aria-label="Invite code">
 <input name="k" maxlength="20" placeholder="Your nickname" required style="flex:1 1 140px" value="${v('lj', 'k') || lgNick()}" aria-label="Your nickname"><button class="pri" ${LEA.making ? "disabled" : ""}>${LEA.making === "lj" ? "Joining…" : "Join"}</button></form>`; };
+
+// Feed: PRs and finished workouts, with reactions
+function lgFeed(l, nameOf, rawName){
+  if (!LEA.feedOk) return '';
+  const F = LEA.feed[l.id] || [], R = LEA.rx[l.id] || {};
+  return `<div class="card"><h3>Feed</h3>` + (F.length ? F.map(e => { const b = e.body, r = R[e.id] || {};
+    const what = e.kind === 'pr' ? `set a PR on <b>${esc(b.e)}</b>: ${b.kg} kg × ${b.reps} 🎉` : `finished <b>${esc(b.r || 'a workout')}</b>: ${b.sets} sets, ${lgFmt(b.vol)} kg`;
+    return `<div class="fd"><p><b>${nameOf(e.u)}</b> ${what}<small>${ago(e.at)}</small></p><div class="rx" role="group" aria-label="Reactions">${EMO.map(em => { const L = r[em] || [], on = L.includes(user.id);
+      return `<button type="button" class="${on ? 'on' : ''}" aria-pressed="${on}" data-lg="rx" data-ev="${e.id}" data-em="${em}" aria-label="${em} ${L.length}" title="${esc(L.map(rawName).join(', '))}">${em}${L.length ? ' ' + L.length : ''}</button>`; }).join('')}</div></div>`; }).join('')
+    : '<p class="empty">Nothing yet. Set a PR or finish a whole routine in Training and it shows up here for your league.</p>') +
+    `<p class="note">Only PRs and finished workouts are posted, never your food or body weight.</p></div>`;
+}
+// Head-to-head: you against one friend, this week and over every week you both trained
+function lgVs(l, rows, ws, mode, mem){
+  const others = Object.keys(mem).filter(u => u !== user.id); if (!others.length) return lgCard('Head-to-head', '<p class="empty">Invite a friend to compare yourselves side by side.</p>');
+  const o = others.includes(lgPref.vs[l.id]) ? lgPref.vs[l.id] : others[0], me = rows.find(r => r.u === user.id && r.w === ws) || {u:user.id, w:ws, vol:0, sets:0, days:0, m:{}}, th = rows.find(r => r.u === o && r.w === ws) || {u:o, w:ws, vol:0, sets:0, days:0, m:{}};
+  let a = 0, b = 0; [...new Set(rows.map(r => r.w))].filter(w => w < weekOf(iso(new Date()))).forEach(w => { const x = rows.find(r => r.u === user.id && r.w === w), y = rows.find(r => r.u === o && r.w === w);
+    if (!x || !y) return; const p = lgScore(rows, x, mode), q = lgScore(rows, y, mode); if (p === null || q === null || p === q) return; p > q ? a++ : b++; });
+  const line = (lab, p, q, f) => { const P = p ?? -1e9, Q = q ?? -1e9; return `<div class="vsr"><b class="${P > Q ? 'up' : ''}">${f(p)}</b><span>${lab}</span><b class="${Q > P ? 'up' : ''}">${f(q)}</b></div>`; };
+  const ms = MUS.filter(k => (me.m[k] || {}).v || (th.m[k] || {}).v), mx = Math.max(1, ...ms.flatMap(k => [(me.m[k] || {v:0}).v, (th.m[k] || {v:0}).v]));
+  const sMe = lgScore(rows, me, mode), sTh = lgScore(rows, th, mode);
+  return `<div class="card"><div class="sh"><h3>Head-to-head</h3><select class="ms" data-lgvs aria-label="Friend to compare with">${others.map(u => `<option value="${u}" ${u === o ? 'selected' : ''}>${esc(mem[u] || 'Friend')}</option>`).join('')}</select></div>
+<div class="vsh"><b>${esc(l.nick)} (you)</b><span>${a} – ${b}</span><b>${esc(mem[o] || 'Friend')}</b></div><p class="note" style="text-align:center;margin:0 0 8px">Weeks won against each other</p>
+${line(modeName(mode), sMe, sTh, v => v === null ? (mode === 'imp' ? 'new' : '–') : lgShow(mode, v))}${mode !== 'vol' ? line('Total kg', me.vol, th.vol, lgFmt) : ''}${mode !== 'sets' ? line('Sets', me.sets, th.sets, String) : ''}${LEA.v2 && mode !== 'days' ? line('Workouts', me.days || 0, th.days || 0, String) : ''}
+${ms.length ? `<h4 class="lgh" style="margin-top:14px">Muscles (kg × reps)</h4>${ms.map(k => { const p = (me.m[k] || {v:0}).v, q = (th.m[k] || {v:0}).v;
+  return `<div class="vsm"><i style="--w:${p / mx * 100}%" class="${p >= q ? 'up' : ''}" title="${lgFmt(p)} kg"></i><span>${k}</span><i style="--w:${q / mx * 100}%" class="${q >= p ? 'up' : ''}" title="${lgFmt(q)} kg"></i></div>`; }).join('')}` : '<p class="empty" style="margin-top:10px">Neither of you has trained this week yet.</p>'}</div>`;
+}
 
 V.lg = () => {
   const head = '<h2>Compete</h2>';
   if (!sb) return head + lgCard('Compete with friends', '<p class="empty">Competing needs the online version of the app. It works on your GitHub Pages site.</p>');
-  if (!user) return head + lgCard('Compete with friends', '<p class="empty">Sign in to create or join a league. Only the friends in your league see your weekly training totals.</p><div class="acts" style="justify-content:flex-start;margin-top:12px"><button data-act="nav" data-v="set">Go to Settings</button></div>');
+  if (!user) return head + lgCard('Compete with friends', `<p class="empty">${lgPref.pj ? 'You were invited to a league. Sign in first and the invite will be waiting for you here.' : 'Sign in to create or join a league. Only the friends in your league see your weekly training totals.'}</p><div class="acts" style="justify-content:flex-start;margin-top:12px"><button data-act="nav" data-v="set">Go to Settings</button></div>`);
   if (LEA.state === 'idle' || LEA.state === 'loading') return head + '<p class="empty" role="status">Loading…</p>';
   if (LEA.state === 'error') return head + (LEA.setup
     ? lgCard('One-time setup needed', '<p class="note" style="margin:0 0 10px">Compete uses a few new tables in your Supabase project. Open <b>league-setup.sql</b> from the project files, paste it into Supabase under <b>SQL Editor</b>, and press Run. It only adds new tables and does not change your existing data.</p><button data-lg="reload">I ran it, check again</button>')
     : lgCard('Could not load', `<p class="empty">${esc(LEA.err || 'Something went wrong.')}</p><div class="acts" style="justify-content:flex-start;margin-top:12px"><button data-lg="reload">Try again</button></div>`));
   const l = LEA.list.find(x => x.id === lgPref.sel);
   if (!l) return head + lgCard('Compete with friends', '<p class="note" style="margin:0 0 14px">Lift together, win the week. Every finished set adds to your weekly total, your friends see your muscles light up, and the week\'s winner earns points.</p>' + lgForms()) +
-    '<p class="note">Friends in a league see your nickname and your weekly muscle totals. Nothing else leaves your account.</p>';
-  const w0 = weekOf(iso(new Date())), ws = LEA.week ? add(w0, -7) : w0, rows = lgRows(l), pts = lgPoints(rows), mem = LEA.mem[l.id] || {};
+    '<p class="note">Friends in a league see your nickname, your weekly muscle totals and your PRs. Nothing else leaves your account.</p>';
+  const mode = l.mode, w0 = weekOf(iso(new Date())), ws = LEA.week ? add(w0, -7) : w0, rows = lgRows(l), pts = lgPoints(rows, mode), mem = LEA.mem[l.id] || {};
   const ids = Object.keys(mem); if (!ids.includes(user.id)) ids.push(user.id);
-  const board = ids.map(u => { const r = rows.find(x => x.u === u && x.w === ws) || {vol:0, sets:0, m:{}}; return {u, nick:u === user.id ? l.nick : (mem[u] || 'Friend'), vol:r.vol, sets:r.sets, m:r.m, pts:pts[u] || 0}; })
-    .sort((a, b) => b.vol - a.vol || b.pts - a.pts || a.nick.localeCompare(b.nick));
+  if (!mem[user.id]) mem[user.id] = l.nick;
+  const bdg = lgBadges(rows, mode, ids);
+  const board = ids.map(u => { const r = rows.find(x => x.u === u && x.w === ws) || {u, w:ws, vol:0, sets:0, days:0, m:{}}; return {u, nick:u === user.id ? l.nick : (mem[u] || 'Friend'), vol:r.vol, sets:r.sets, days:r.days || 0, m:r.m, s:lgScore(rows, r, mode), pts:pts[u] || 0}; })
+    .sort((a, b) => (b.s ?? -1e9) - (a.s ?? -1e9) || b.vol - a.vol || b.pts - a.pts || a.nick.localeCompare(b.nick));
   const mx = {}; board.forEach(b => Object.keys(b.m).forEach(k => { mx[k] = Math.max(mx[k] || 0, b.m[k].v); }));
-  const over = ws < w0, win = over ? lgWinners(rows, ws) : [], lastWin = lgWinners(rows, add(w0, -7)), days = 7 - wd(iso(new Date()));
+  const over = ws < w0, win = over ? lgWinners(rows, ws, mode) : [], lastWin = lgWinners(rows, add(w0, -7), mode), days = 7 - wd(iso(new Date()));
   const nameOf = u => esc(u === user.id ? l.nick : (mem[u] || 'Friend'));
-  const top = board[0] && board[0].vol > 0;
+  const top = board.some(b => b.sets > 0);
+  const modeSel = !LEA.v2 ? (l.own ? '<p class="note" style="margin:10px 0 0">Want more ways to win, a workouts count and a feed? Run <b>league-upgrade.sql</b> in Supabase (SQL Editor, paste, Run). It only adds things.</p>' : '')
+    : l.own ? `<label class="f" style="margin-top:12px">How to win the week<select data-lgmode aria-label="How to win the week">${[...Object.keys(MODES), ...MUS.map(m => 'm:' + m)].map(m => `<option value="${m}" ${m === mode ? 'selected' : ''}>${esc(modeName(m))}</option>`).join('')}</select></label>`
+    : `<p class="note" style="margin:10px 0 0">Scoring: <b>${esc(modeName(mode))}</b> (the league creator picks this).</p>`;
   return head +
     (LEA.list.length > 1 ? `<div class="rts">${LEA.list.map(x => `<button class="rt ${x.id === l.id ? 'on' : ''}" data-lg="sel" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>` : '') +
     `<div class="card"><div class="sh"><h3>${esc(l.name)}</h3><span>${ids.length} ${ids.length === 1 ? 'person' : 'people'}</span></div>
-<p class="note" style="margin:6px 0 10px">Invite friends: they open Compete, then Join, and enter this code.</p>
-<div class="code"><b>${fmtCode(l.code)}</b><button class="ghost sm" data-lg="copy">Copy</button></div></div>
+<p class="note" style="margin:6px 0 10px">Invite friends: send them the link, or they open Compete, tap Join and enter the code.</p>
+<div class="code"><b>${fmtCode(l.code)}</b><span class="acts" style="margin:0;flex-wrap:nowrap"><button class="ghost sm" data-lg="copy" style="margin:0">Copy code</button><button class="sm" data-lg="share" style="margin:0">Share link</button></span></div>${modeSel}</div>
 <div class="rts"><button class="rt ${LEA.week ? '' : 'on'}" data-lg="wk" data-w="0">This week</button><button class="rt ${LEA.week ? 'on' : ''}" data-lg="wk" data-w="1">Last week</button></div>
-<div class="card"><div class="sh"><h3>Leaderboard</h3><span>${esc(sd(ws))} to ${esc(sd(add(ws, 6)))}</span></div>
+<div class="card"><div class="sh"><h3>Leaderboard · ${esc(modeName(mode))}</h3><span>${esc(sd(ws))} to ${esc(sd(add(ws, 6)))}</span></div>
 ${!LEA.week && lastWin.length ? `<p class="note" style="margin:6px 0 0">Last week's winner: <b>${lastWin.map(nameOf).join(' and ')}</b> (+${WIN} points)</p>` : ''}
-${board.map((b, i) => `<div class="li lgr ${b.u === user.id ? 'me' : ''}"><span class="lgk ${top && i === 0 ? 'first' : ''}">${top ? i + 1 : '–'}</span>
-<div class="g">${esc(b.nick)}${b.u === user.id ? ' (you)' : ''}${win.includes(b.u) ? ' <em class="pr">Winner +' + WIN + '</em>' : ''}<small>${b.sets} sets · ${b.pts} season ${b.pts === 1 ? 'point' : 'points'}</small></div><b>${lgFmt(b.vol)} kg</b></div>`).join('')}
+${board.map((b, i) => `<div class="li lgr ${b.u === user.id ? 'me' : ''}"><span class="lgk ${top && i === 0 && b.sets > 0 ? 'first' : ''}">${b.sets > 0 ? i + 1 : '–'}</span>
+<div class="g">${esc(b.nick)}${b.u === user.id ? ' (you)' : ''}${win.includes(b.u) ? ' <em class="pr">Winner +' + WIN + '</em>' : ''}${(bdg[b.u] || []).length ? ` <span class="bdg">${bdg[b.u].map(([e, t]) => `<i title="${esc(t)}" aria-label="${esc(t)}">${e}</i>`).join('')}</span>` : ''}<small>${mode === 'sets' ? lgFmt(b.vol) + ' kg' : b.sets + (b.sets === 1 ? ' set' : ' sets')}${LEA.v2 && mode !== 'days' ? ' · ' + b.days + (b.days === 1 ? ' workout' : ' workouts') : ''} · ${b.pts} season ${b.pts === 1 ? 'point' : 'points'}</small></div><b>${b.sets > 0 ? lgShow(mode, b.s) : '–'}</b></div>`).join('')}
 ${top ? '' : '<p class="empty" style="margin-top:12px">Nobody has trained this week yet. Tick a set in Training to get on the board.</p>'}
-<p class="note">Score is total weight lifted: kg × reps of every finished set, Monday to Sunday. ${over ? '' : `The week ends in ${days} ${days === 1 ? 'day' : 'days'}. `}The winner of a finished week gets ${WIN} points (ties share them), when at least two people trained.</p></div>
+<p class="note">The week goes to ${modeHow(mode)}, Monday to Sunday. ${over ? '' : `The week ends in ${days} ${days === 1 ? 'day' : 'days'}. `}The winner of a finished week gets ${WIN} points (ties share them), when at least two people trained.${mode === 'imp' ? ' "new" means there are no earlier weeks to compare with yet.' : ''}</p>
+<details class="hs"><summary>What the badges mean</summary>${BADGES.map(([e, t]) => `<p class="hl">${e} ${esc(t)}</p>`).join('')}</details></div>
+${lgVs(l, rows, ws, mode, mem)}
+${lgFeed(l, nameOf, u => u === user.id ? l.nick : (mem[u] || 'Friend'))}
 ${top ? `<div class="card"><h3>Muscles</h3><div class="lgrid">${board.map(b => `<div class="lgc ${b.u === user.id ? 'me' : ''}"><h4>${esc(b.nick)}</h4><small>${lgFmt(b.vol)} kg</small>${lgFigure(b.m, mx, b.nick)}</div>`).join('')}</div>
 <div class="lg"><span>Less</span><i></i><span>More</span></div><p class="note" style="text-align:center">Each muscle is coloured against the best in the league for that muscle.</p></div>` : ''}
-<details class="card"><summary>Join or create another league</summary><div style="margin-top:12px">${lgForms()}</div></details>
-<div class="card"><h3>Your league settings</h3><p class="note" style="margin:0 0 10px">You appear as <b>${esc(l.nick)}</b>. Friends in this league see your nickname and weekly muscle totals. Nothing else leaves your account.</p>
+<details class="card" ${lgPref.pj ? 'open' : ''}><summary>Join or create another league</summary><div style="margin-top:12px">${lgForms()}</div></details>
+<div class="card"><h3>Your league settings</h3><p class="note" style="margin:0 0 10px">You appear as <b>${esc(l.nick)}</b>. Friends in this league see your nickname, weekly muscle totals and PRs. Nothing else leaves your account.</p>
 <button class="ghost" data-lg="leave" style="color:var(--bad)">Leave this league</button></div>`;
 };
 
@@ -1023,20 +1171,43 @@ async function leagueMake(id, d){
     const r = id === 'lc' ? await sb.rpc('create_league', {p_name:name, p_nick:nick}) : await sb.rpc('join_league', {p_code:code, p_nick:nick});
     if (r.error) throw r.error;
     if (typeof r.data === 'string' && UUID.test(r.data)) lgPref.sel = r.data;
-    lgPref.nick = nick; lgSave(); LEA.keep = null; LEA.week = 0; forgetDraft(id);
+    lgPref.nick = nick; if (id === 'lj') lgPref.pj = ''; lgSave(); LEA.keep = null; LEA.week = 0; forgetDraft(id);
     await lgReload();              // a refresh that started before the league existed would not include it, so wait for it, then load again
     LEA.making = ''; render(); toast(id === 'lc' ? 'League created' : 'You joined the league');
   } catch(e) { LEA.making = ''; LEA.msg = lgMsg(e); if (LEA.setup) LEA.state = 'error'; render(); }
 }
 document.addEventListener('submit', e => { const f = e.target; if (f && (f.id === 'lc' || f.id === 'lj')) leagueMake(f.id, Object.fromEntries(new FormData(f))); });
+document.addEventListener('change', async e => {
+  const t = e.target; if (!t || !t.dataset) return; const l = LEA.list.find(x => x.id === lgPref.sel); if (!l || !user) return;
+  if (t.dataset.lgvs !== undefined) { if (UUID.test(t.value)) { lgPref.vs[l.id] = t.value; lgSave(); render(); } return; }
+  if (t.dataset.lgmode !== undefined && l.own && LEA.v2 && okMode(t.value)) {
+    const r = await sb.rpc('set_league_mode', {p_league:l.id, p_mode:t.value});
+    if (r.error) { toast('Could not change the scoring. Try again.'); render(); return; }
+    toast('Scoring changed to ' + modeName(t.value)); await lgReload();
+  }
+});
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-lg]'); if (!t) return; const a = t.dataset.lg;
   if (a === 'reload') { LEA.state = 'idle'; LEA.msg = ''; lgReload(); }
   else if (a === 'sel' && LEA.list.some(x => x.id === t.dataset.id)) { lgPref.sel = t.dataset.id; lgSave(); LEA.week = 0; await lgReload(); }
   else if (a === 'wk') { LEA.week = t.dataset.w === '1' ? 1 : 0; render(); }
+  else if (a === 'pjx') { lgPref.pj = ''; lgSave(); render(); }
   else if (a === 'copy') { const l = LEA.list.find(x => x.id === lgPref.sel); if (!l) return; try { await navigator.clipboard.writeText(l.code); toast('Code copied'); } catch(x) { toast('Code: ' + fmtCode(l.code)); } }
+  else if (a === 'share') {
+    const l = LEA.list.find(x => x.id === lgPref.sel); if (!l) return; const url = location.origin + location.pathname + '?join=' + l.code;
+    if (navigator.share) { try { await navigator.share({title:'Join my FitTrack league', text:'Join "' + l.name + '" on FitTrack and let\'s see who trains harder this week.', url}); } catch(x) {} return; }
+    try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch(x) { toast(url); }
+  }
+  else if (a === 'rx') {   // reactions: tap to add, tap again to take back
+    const l = LEA.list.find(x => x.id === lgPref.sel), ev = t.dataset.ev, em = t.dataset.em; if (!l || !UUID.test(ev) || !EMO.includes(em) || !LEA.feedOk) return;
+    const R = LEA.rx[l.id] || (LEA.rx[l.id] = {}), o = R[ev] || (R[ev] = {}), L = o[em] || (o[em] = []), on = L.includes(user.id);
+    o[em] = on ? L.filter(u => u !== user.id) : [...L, user.id]; render();
+    const r = on ? await sb.from('league_reactions').delete().eq('event_id', ev).eq('user_id', user.id).eq('emoji', em)
+                 : await sb.from('league_reactions').insert({event_id:ev, league_id:l.id, user_id:user.id, emoji:em});
+    if (r.error && r.error.code !== '23505') { o[em] = L; render(); toast('Could not save that reaction.'); }
+  }
   else if (a === 'leave') {
-    const l = LEA.list.find(x => x.id === lgPref.sel); if (!l || !confirm('Leave "' + l.name + '"? Your weekly totals in this league will be removed.')) return;
+    const l = LEA.list.find(x => x.id === lgPref.sel); if (!l || !confirm('Leave "' + l.name + '"? Your weekly totals, posts and reactions in this league will be removed.')) return;
     const r = await sb.from('league_members').delete().eq('league_id', l.id).eq('user_id', user.id);
     if (r.error) { toast('Could not leave. Try again.'); return; }
     Object.keys(lgPref.h).filter(k => k.includes(l.id.slice(0, 8))).forEach(k => delete lgPref.h[k]); lgPref.sel = ''; lgSave(); await lgReload(); toast('You left the league');
@@ -1275,3 +1446,9 @@ setInterval(checkUpdate, 30 * 60 * 1000);
 checkUpdate();
 { const s = obj(draft.sheet); if (s.ed) openEdit(obj(s.ed).id, obj(s.ed).date, s.ed); else if (s.P) { const P = cleanP(s.P); if (P.n || P.manual) openSheet(P, s.from === 'scan' ? 'scan' : 'search', s); }
   if (resumeY) requestAnimationFrame(() => scrollTo(0, resumeY)); }
+
+// ---------- Home screen app (PWA) ----------
+// Lets the app open offline from the home screen. It never caches your data: that stays in this browser and in Supabase.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+}
