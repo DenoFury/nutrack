@@ -230,14 +230,6 @@ ${recordsCard(ix)}${exerciseCard(ix)}${bwCard()}
   },
   set(){
     const safeCard = () => { const L = copies(); return L.length ? `<div class="card"><h3>Safety copies</h3><p class="note" style="margin:0 0 6px">Before sync replaces or combines anything, a copy of this device's data is kept here. Restoring adds the copy back and keeps your current data.</p>${L.map((c, i) => `<div class="li"><div class="g">${new Date(c.t).toLocaleString('en-GB', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})}<small>${esc(String(c.why || '').slice(0, 60))}</small></div><button class="ghost" data-act="restore" data-i="${i}">Restore</button></div>`).join('')}</div>` : ''; };
-    const acct = () => !sb ? `<div class="card"><h3>Account and sync</h3><p class="empty">Cloud sync is not available in this preview. It works on your GitHub Pages site.</p></div>`
-      : user ? `<div class="card"><h3>Account and sync</h3><p class="empty" style="color:var(--ink)">Signed in as <b>${esc(user.email || '')}</b><br><span class="muted">Status: <span id="syncTxt">${LBL[syncSt] || ''}</span></span></p>
-<div class="acts" style="justify-content:flex-start;margin-top:12px"><button class="ghost" data-act="syncnow">Sync now</button><button class="ghost" data-act="signout">Sign out</button></div></div>`
-      : `<div class="card"><h3>Account and sync</h3><p class="note" style="margin:0 0 10px">${authStep === 'up' ? 'Create an account to back up your data and use it on all your devices.' : 'Sign in to sync your data across your devices.'}</p>
-<form id="af" class="row"><input name="e" type="email" autocomplete="email" maxlength="254" placeholder="you@email.com" required value="${esc(authEmail)}" style="flex:1 1 100%">
-<input name="pw" type="password" autocomplete="${authStep === 'up' ? 'new-password' : 'current-password'}" minlength="8" maxlength="72" placeholder="Password (8+ characters)" required style="flex:1 1 100%">
-<button class="pri">${authStep === 'up' ? 'Create account' : 'Sign in'}</button><button type="button" class="ghost" data-act="authmode">${authStep === 'up' ? 'I already have an account' : 'Create an account'}</button></form>
-${authMsg ? `<p class="note" role="status">${authMsg}</p>` : ''}</div>`;
     const g = S.goals;
     return `<h2>Settings</h2><form id="gf" class="card row"><label class="f">Daily calories<input name="k" type="number" min="0" value="${g.kcal}"></label>
 <label class="f">Water (ml)<input name="w" type="number" min="0" value="${g.water}"></label><label class="f">Protein (g)<input name="p" type="number" min="0" value="${g.protein}"></label>
@@ -254,7 +246,7 @@ ${authMsg ? `<p class="note" role="status">${authMsg}</p>` : ''}</div>`;
 <label class="chk"><input type="checkbox" data-act="sound" ${prefs.sound ? 'checked' : ''}>Beep when the rest is over</label><p class="note" style="margin:6px 0 0">The timer only beeps while the app is open. On iPhone the silent switch mutes it, and vibration is not available.</p></div>
 <div class="card"><h3>Daily checklist goals</h3>${S.habits.map(h => `<div class="li"><div class="g">${esc(h.name)}</div><button class="x" data-act="delh" data-id="${h.id}" aria-label="Delete">×</button></div>`).join('')}
 <form id="hf" class="row" style="margin-top:10px"><input name="n" placeholder="New goal, e.g. Stretch 10 minutes" style="flex:1 1 200px" required><button class="pri">Add</button></form></div>
-${smartCard()}${acct()}${safeCard()}<div class="card"><h3>Your data lives only in this browser. Back it up regularly.</h3><div class="acts" style="justify-content:flex-start">
+${smartCard()}${acctCard()}${safeCard()}<div class="card"><h3>Help</h3><p class="note" style="margin:0 0 10px">What each page does, how to start, and how to put FitTrack on your phone.</p><button class="ghost" data-wel="open">How FitTrack works</button></div><div class="card"><h3>Your data lives only in this browser. Back it up regularly.</h3><div class="acts" style="justify-content:flex-start">
 <button class="ghost" data-act="export">Export backup</button><label class="btn">Import backup<input type="file" id="imp" accept=".json" hidden></label>
 <button class="ghost" data-act="reset" style="color:var(--bad)">Delete all data</button></div></div>`;
   }
@@ -303,7 +295,8 @@ function render(){
   if (drag) return;
   const l = dt(cur).toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'});
   $('#date').textContent = cur === iso(new Date()) ? 'Today, ' + l : l;
-  $('header').hidden = view === 'set' || view === 'lg';
+  $('header').hidden = view === 'set' || view === 'lg' || view === 'wel';
+  document.body.classList.toggle('welc', view === 'wel' && welFirst);   // first visit: hide the tabs
   document.querySelectorAll('nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === view));
   const key = view + cur, ch = key !== render.k; render.k = key;
   $('#view').classList.toggle('in', ch);
@@ -699,7 +692,7 @@ document.addEventListener('click', e => {
   else if (a === 'delr') { if (!confirm('Delete the routine "' + rt().name + '"?')) return; S.routines = S.routines.filter(y => y !== rt()); }
   else if (a === 'syncnow') { meta.dirty ? push() : pull(); return; }
   else if (a === 'restore') { const c = copies()[+D.i]; if (c) { snap('Before restoring a copy'); S = mergeData(S, c.data); store(); markDirty(); toast('Copy added back'); } }
-  else if (a === 'authmode') { authStep = authStep === 'up' ? 'in' : 'up'; authMsg = ''; }
+  else if (a === 'authmode') { authEmail = str(($('#af [name=e]') || {}).value || '', 254); authStep = authStep === 'up' ? 'in' : 'up'; authMsg = ''; render(); return; }
   else if (a === 'signout') { sb.auth.signOut().then(() => { meta = {uid:'', at:'', dirty:false}; saveMeta(); }); return; }
   else if (a === 'export') {
     const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([JSON.stringify(S)], {type:'application/json'}));
@@ -870,11 +863,21 @@ if (sb) {
     const before = user ? user.id : null; user = session ? session.user : null;
     if (ev === 'TOKEN_REFRESHED' || ev === 'USER_UPDATED') return;
     if (before === (user ? user.id : null) && ev !== 'INITIAL_SESSION') return;   // same account (e.g. you came back to the app): nothing to redraw
-    setTimeout(() => { if (user) pull(); else setSync('off'); render(); }, 0);
+    setTimeout(() => { const left = !!user && welLeave(); if (user) pull(); else setSync('off'); render(); if (left) { scrollTo(0, 0); toast('You are signed in'); } }, 0);
   });
   addEventListener('online', () => { if (user && meta.dirty) push(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && user && !meta.dirty) pull(); });
 }
+
+// Account form, used in Settings and on the welcome page
+const acctCard = () => !sb ? `<div class="card"><h3>Account and sync</h3><p class="empty">Cloud sync is not available in this preview. It works on your GitHub Pages site.</p></div>`
+  : user ? `<div class="card"><h3>Account and sync</h3><p class="empty" style="color:var(--ink)">Signed in as <b>${esc(user.email || '')}</b><br><span class="muted">Status: <span id="syncTxt">${LBL[syncSt] || ''}</span></span></p>
+<div class="acts" style="justify-content:flex-start;margin-top:12px"><button class="ghost" data-act="syncnow">Sync now</button><button class="ghost" data-act="signout">Sign out</button></div></div>`
+  : `<div class="card"><h3>Account and sync</h3><p class="note" style="margin:0 0 10px">${authStep === 'up' ? 'Create an account to back up your data and use it on all your devices.' : 'Sign in to sync your data across your devices.'}</p>
+<form id="af" class="row"><input name="e" type="email" autocomplete="email" maxlength="254" placeholder="you@email.com" required value="${esc(authEmail)}" style="flex:1 1 100%">
+<input name="pw" type="password" autocomplete="${authStep === 'up' ? 'new-password' : 'current-password'}" minlength="8" maxlength="72" placeholder="Password (8+ characters)" required style="flex:1 1 100%">
+<button class="pri">${authStep === 'up' ? 'Create account' : 'Sign in'}</button><button type="button" class="ghost" data-act="authmode">${authStep === 'up' ? 'I already have an account' : 'Create an account'}</button></form>
+${authMsg ? `<p class="note" role="status">${authMsg}</p>` : ''}${authStep === 'up' ? '<p class="note">Save your password somewhere safe. There is no password reset yet.</p>' : ''}</div>`;
 
 // ---------- Compete: leagues with friends ----------
 // Kept apart from your saved data on purpose. This only READS your workout log (S.log). It never writes to S,
@@ -1213,6 +1216,62 @@ document.addEventListener('click', async e => {
     Object.keys(lgPref.h).filter(k => k.includes(l.id.slice(0, 8))).forEach(k => delete lgPref.h[k]); lgPref.sel = ''; lgSave(); await lgReload(); toast('You left the league');
   }
 });
+
+
+// ---------- Welcome page ----------
+// Shown on a first visit only: nothing saved on this device, never signed in here, and not dismissed before.
+// It never changes your data (S). It only remembers, under its own key, that it was already shown.
+const WELK = 'fittrack-welcome';
+let welFirst = false;
+const standalone = () => navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+// Leaves the first-visit page. Someone who came through an invite link goes on to Compete, everyone else to the Overview.
+function welLeave(){ lsSet(WELK, 1); if (!welFirst) return false; welFirst = false; if (view === 'wel') view = lgPref.pj ? 'lg' : 'dash'; return true; }
+
+const WELF = [
+  ['dash', 'Overview', 'var(--acc)', 'Your day on one screen.', ['Calories, water and today\'s workout', 'A daily checklist, such as creatine or sleep', 'Streaks, and a summary of last week every Monday']],
+  ['food', 'Nutrition', 'var(--kcal)', 'Log what you eat in seconds.', ['Scan a barcode or search for a food', 'Calories, protein, carbs and fat against your goals', 'Save foods and whole meals to add again with one tap']],
+  ['train', 'Training', 'var(--train)', 'Your routines, set by set.', ['Tick off sets, and a rest timer starts by itself', 'Drop sets, supersets and warm-up suggestions', 'Swap an exercise for an alternative without copying the routine']],
+  ['prog', 'Progress', '#bf5af2', 'See what is changing.', ['Personal records and a chart for each exercise', 'Body weight, and a calorie goal based on its trend', 'A muscle map and your full workout history']],
+  ['lg', 'Compete', '#ff375f', 'Train against your friends.', ['Create a league and share an invite link', 'A new winner every week, with points and badges', 'Head-to-head, and a feed of PRs with reactions']]
+];
+const navIcon = v => (document.querySelector(`nav [data-v="${v}"] svg`) || {outerHTML:''}).outerHTML;
+
+V.wel = () => {
+  const m = {Chest:9, Back:7, Shoulders:6, Biceps:4, Triceps:5, Quads:8, Hamstrings:4, Glutes:5, Calves:2, Abs:3, Core:3}, ex = {}, mx = {};
+  MUS.forEach(k => { ex[k] = {v:(m[k] || 3) * 100, n:1}; mx[k] = 900; });
+  const phone = isIOS
+    ? '<ol class="steps"><li>Open this page in <b>Safari</b>.</li><li>Tap <b>Share</b>, then <b>Add to Home Screen</b>.</li><li>Open FitTrack from its new icon and sign in there. The icon keeps its own storage, so it starts empty until you sign in.</li></ol>'
+    : '<ol class="steps"><li><b>iPhone:</b> open this page in Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. Then sign in inside the new app, because it starts empty.</li><li><b>Android:</b> open the Chrome menu and tap <b>Add to Home screen</b> or <b>Install app</b>.</li></ol>';
+  return `<div class="wel">${welFirst ? '' : '<button class="ghost" data-wel="back">‹ Back to Settings</button>'}
+<section class="wh"><div><p class="wb"><img src="icon-192.png" alt="" width="44" height="44">FitTrack</p>
+<h1>Your food, training and progress in one place</h1>
+<p class="wl">Log your meals and workouts, watch your numbers move, and compete with your friends every week.</p>
+${welFirst ? `${lgPref.pj ? '<p class="hint"><span><b>A friend invited you to a league.</b> Create an account or sign in below, and the invite code will be filled in for you.</span></p>' : ''}
+<div class="acts"><button data-wel="up">Create an account</button><button class="ghost" data-wel="in">Sign in</button></div>` : ''}</div>
+<figure>${lgFigure(ex, mx, 'Example')}<figcaption>Example: the muscles you trained this week</figcaption></figure></section>
+<h2>What you can do</h2>
+<div class="wg">${WELF.map(([v, n, c, lead, L]) => `<div class="card wf" style="--c:${c}"><div class="wt"><i>${navIcon(v)}</i><div><h3>${n}</h3><p>${lead}</p></div></div><ul>${L.map(x => `<li>${x}</li>`).join('')}</ul></div>`).join('')}</div>
+<h2>How to start</h2>
+<div class="card"><ol class="steps"><li><b>Create an account</b> with your email and a password. You are signed in straight away.</li><li><b>Set your goals</b> in Settings: calories, protein, water and rest time.</li><li><b>Open Training</b> and change the starter routine, or add your own.</li><li><b>Log your first meal</b> in Nutrition by scanning its barcode.</li></ol></div>
+<div id="welacc">${acctCard()}</div>
+${welFirst ? `<div class="card"><div class="sh"><h3>Just want to look around?</h3></div><p class="note" style="margin:0 0 12px">Everything except Compete works without an account. Your data then stays only in this browser, and is lost if you clear it. You can create an account later in Settings and keep what you logged.</p><button class="ghost" data-wel="skip">Continue without an account</button></div>` : ''}
+${standalone() ? '' : `<div class="card"><div class="sh"><h3>Put it on your phone</h3></div><p class="note" style="margin:0 0 10px">FitTrack can open full screen from an icon, like any other app.</p>${phone}</div>`}
+<div class="card"><div class="sh"><h3>Who sees your data</h3></div><p class="note" style="margin:0">Other users can't see your food, body weight or workout log. If you join a league, its members see your nickname, weekly training totals, PRs and finished workouts.</p></div>
+</div>`;
+};
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-wel]'); if (!t) return; const a = t.dataset.wel;
+  if (a === 'up' || a === 'in') {
+    authStep = a; authMsg = ''; render(); const c = $('#welacc'), i = c && c.querySelector('input');
+    if (c) c.scrollIntoView({behavior:calm() ? 'auto' : 'smooth', block:'center'}); if (i) i.focus({preventScroll:true}); return;
+  }
+  if (a === 'skip') welLeave();
+  else if (a === 'open') view = 'wel';
+  else if (a === 'back') view = 'set';
+  render(); scrollTo(0, 0);
+});
+if (!lsGet(WELK) && !meta.uid && pristine()) { welFirst = true; view = 'wel'; resumeY = 0; authStep = standalone() ? 'in' : 'up'; }   // the home-screen app is usually opened by someone who already has an account
 
 
 render();
