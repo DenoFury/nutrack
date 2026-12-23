@@ -696,6 +696,7 @@ document.addEventListener('click', e => {
 
 document.addEventListener('submit', e => {
   e.preventDefault();
+  if (e.target.id === 'lc' || e.target.id === 'lj') return;   // league forms are handled by the Compete code below; a redraw here would get in its way
   const f = Object.fromEntries(new FormData(e.target)), id = e.target.id;
   if (DRAFT_FORMS.includes(id)) forgetDraft(id);
   if (id === 'sf') { sq = f.q; search(f.q); return; }
@@ -857,7 +858,7 @@ const LGK = 'fittrack-league', UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 const hsh = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); };
 const lgPref = (() => { const p = obj(lsGet(LGK)); return {sel:String(p.sel || '').slice(0, 40), nick:str(p.nick, 20), h:dict(p.h, k => k.length < 80, v => String(v).slice(0, 20))}; })();
 const lgSave = () => { const ks = Object.keys(lgPref.h); if (ks.length > 40) ks.slice(0, ks.length - 40).forEach(k => delete lgPref.h[k]); lsSet(LGK, lgPref); };
-const lgNew = () => ({uid:'', state:'idle', err:'', setup:false, list:[], mem:{}, wk:{}, week:0, busy:false, at:0, fail:0, msg:'', keep:null});
+const lgNew = () => ({uid:'', state:'idle', err:'', setup:false, list:[], mem:{}, wk:{}, week:0, busy:false, making:'', at:0, fail:0, msg:'', keep:null});
 let LEA = lgNew(), lgTm = 0;
 const weekOf = d => add(d, -wd(d)), vOf = s => s.kg * s.reps || s.reps, fmtCode = c => c.replace(/(.{4})(?=.)/g, '$1-');
 
@@ -885,8 +886,16 @@ const lgClean = r => { r = obj(r); const m = {}, mu = obj(r.muscles);
   MUS.forEach(k => { const o = obj(mu[k]); if (pos(o.v) > 0 || pos(o.n) > 0) m[k] = {v:Math.min(pos(o.v), 1e8), n:Math.min(pos(o.n), 5000)}; });
   return {u:String(r.user_id), w:String(r.week), vol:Math.min(pos(r.vol), 1e8), sets:Math.min(pos(r.sets), 5000), m}; };
 
-async function leagueLoad(silent){
-  if (!sb || !user || LEA.busy) return;
+// Only one load runs at a time. Asking while one runs gives you that same load to wait on, instead of nothing.
+let lgP = null;
+function leagueLoad(silent){
+  if (!sb || !user) return Promise.resolve();
+  if (!lgP) lgP = leagueLoad0(silent).finally(() => { lgP = null; });
+  return lgP;
+}
+// Wait for any load already running (it may have started before your change), then load fresh.
+const lgReload = async () => { if (lgP) await lgP; return leagueLoad(); };
+async function leagueLoad0(silent){
   LEA.busy = true; LEA.uid = user.id; if (!silent) { LEA.state = 'loading'; if (view === 'lg') render(); }
   try {
     const q = await sb.from('league_members').select('league_id,nick,joined_at,leagues(id,name,code)').eq('user_id', user.id).order('joined_at');
@@ -960,9 +969,9 @@ const lgNick = () => esc(lgPref.nick || '');
 const lgForms = () => { const k = LEA.keep, v = (id, f) => k && k.id === id ? esc(str(obj(k.d)[f], 40)) : '';
   return `${LEA.msg ? `<p class="note" role="alert" style="margin:0 0 10px;color:var(--bad)">${esc(LEA.msg)}</p>` : ''}
 <h4 class="lgh">Create a league</h4><form id="lc" class="row"><input name="n" maxlength="40" placeholder="League name, e.g. Gym Bros" required style="flex:1 1 100%" value="${v('lc', 'n')}" aria-label="League name">
-<input name="k" maxlength="20" placeholder="Your nickname" required style="flex:1 1 140px" value="${v('lc', 'k') || lgNick()}" aria-label="Your nickname"><button class="pri">Create</button></form>
+<input name="k" maxlength="20" placeholder="Your nickname" required style="flex:1 1 140px" value="${v('lc', 'k') || lgNick()}" aria-label="Your nickname"><button class="pri" ${LEA.making ? "disabled" : ""}>${LEA.making === "lc" ? "Creating…" : "Create"}</button></form>
 <h4 class="lgh">Join with an invite code</h4><form id="lj" class="row"><input name="c" maxlength="20" placeholder="Invite code" required autocomplete="off" autocapitalize="characters" spellcheck="false" style="flex:1 1 100%" value="${v('lj', 'c')}" aria-label="Invite code">
-<input name="k" maxlength="20" placeholder="Your nickname" required style="flex:1 1 140px" value="${v('lj', 'k') || lgNick()}" aria-label="Your nickname"><button class="pri">Join</button></form>`; };
+<input name="k" maxlength="20" placeholder="Your nickname" required style="flex:1 1 140px" value="${v('lj', 'k') || lgNick()}" aria-label="Your nickname"><button class="pri" ${LEA.making ? "disabled" : ""}>${LEA.making === "lj" ? "Joining…" : "Join"}</button></form>`; };
 
 V.lg = () => {
   const head = '<h2>Compete</h2>';
@@ -1002,31 +1011,35 @@ ${top ? `<div class="card"><h3>Muscles</h3><div class="lgrid">${board.map(b => `
 <button class="ghost" data-lg="leave" style="color:var(--bad)">Leave this league</button></div>`;
 };
 
+// Creating or joining has its own flag, so a background refresh of the league list can never swallow the tap.
 async function leagueMake(id, d){
-  if (LEA.busy) return; const nick = str(d.k, 20).trim(); LEA.msg = ''; LEA.keep = {id, d};
+  if (LEA.making || !sb || !user) return; const nick = str(d.k, 20).trim(); LEA.msg = ''; LEA.keep = {id, d};
   if (!nick) { LEA.msg = 'Pick a nickname.'; return render(); }
-  LEA.busy = true;
+  const name = str(d.n, 40).trim(), code = String(d.c || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (id === 'lc' && !name) { LEA.msg = 'Give the league a name.'; return render(); }
+  if (id === 'lj' && code.length !== 12) { LEA.msg = 'An invite code has 12 letters and digits.'; return render(); }
+  LEA.making = id; render();   // shows "Creating…" / "Joining…" on the button
   try {
-    let r;
-    if (id === 'lc') { const name = str(d.n, 40).trim(); if (!name) throw {message:'bad name', code:'x'}; r = await sb.rpc('create_league', {p_name:name, p_nick:nick}); }
-    else { const code = String(d.c || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (code.length !== 12) { LEA.busy = false; LEA.msg = 'An invite code has 12 letters and digits.'; return render(); } r = await sb.rpc('join_league', {p_code:code, p_nick:nick}); }
+    const r = id === 'lc' ? await sb.rpc('create_league', {p_name:name, p_nick:nick}) : await sb.rpc('join_league', {p_code:code, p_nick:nick});
     if (r.error) throw r.error;
     if (typeof r.data === 'string' && UUID.test(r.data)) lgPref.sel = r.data;
-    lgPref.nick = nick; lgSave(); LEA.keep = null; LEA.busy = false; LEA.week = 0; await leagueLoad(); toast(id === 'lc' ? 'League created' : 'You joined the league'); return;
-  } catch(e) { LEA.msg = e && e.code === 'x' ? 'Give the league a name.' : lgMsg(e); LEA.busy = false; if (LEA.setup) { LEA.state = 'error'; } render(); }
+    lgPref.nick = nick; lgSave(); LEA.keep = null; LEA.week = 0; forgetDraft(id);
+    await lgReload();              // a refresh that started before the league existed would not include it, so wait for it, then load again
+    LEA.making = ''; render(); toast(id === 'lc' ? 'League created' : 'You joined the league');
+  } catch(e) { LEA.making = ''; LEA.msg = lgMsg(e); if (LEA.setup) LEA.state = 'error'; render(); }
 }
 document.addEventListener('submit', e => { const f = e.target; if (f && (f.id === 'lc' || f.id === 'lj')) leagueMake(f.id, Object.fromEntries(new FormData(f))); });
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-lg]'); if (!t) return; const a = t.dataset.lg;
-  if (a === 'reload') { LEA.busy = false; LEA.state = 'idle'; LEA.msg = ''; leagueLoad(); }
-  else if (a === 'sel' && LEA.list.some(x => x.id === t.dataset.id)) { lgPref.sel = t.dataset.id; lgSave(); LEA.week = 0; await leagueLoad(); }
+  if (a === 'reload') { LEA.state = 'idle'; LEA.msg = ''; lgReload(); }
+  else if (a === 'sel' && LEA.list.some(x => x.id === t.dataset.id)) { lgPref.sel = t.dataset.id; lgSave(); LEA.week = 0; await lgReload(); }
   else if (a === 'wk') { LEA.week = t.dataset.w === '1' ? 1 : 0; render(); }
   else if (a === 'copy') { const l = LEA.list.find(x => x.id === lgPref.sel); if (!l) return; try { await navigator.clipboard.writeText(l.code); toast('Code copied'); } catch(x) { toast('Code: ' + fmtCode(l.code)); } }
   else if (a === 'leave') {
     const l = LEA.list.find(x => x.id === lgPref.sel); if (!l || !confirm('Leave "' + l.name + '"? Your weekly totals in this league will be removed.')) return;
     const r = await sb.from('league_members').delete().eq('league_id', l.id).eq('user_id', user.id);
     if (r.error) { toast('Could not leave. Try again.'); return; }
-    Object.keys(lgPref.h).filter(k => k.includes(l.id.slice(0, 8))).forEach(k => delete lgPref.h[k]); lgPref.sel = ''; lgSave(); await leagueLoad(); toast('You left the league');
+    Object.keys(lgPref.h).filter(k => k.includes(l.id.slice(0, 8))).forEach(k => delete lgPref.h[k]); lgPref.sel = ''; lgSave(); await lgReload(); toast('You left the league');
   }
 });
 
