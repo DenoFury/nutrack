@@ -384,3 +384,13 @@ body.rest-on #toast{bottom:calc(176px + env(safe-area-inset-bottom))}
 @media(min-width:860px){.welc .wrap{margin:0 auto;max-width:980px}.welc main{max-width:none}}
 /* new password page */
 .pwp{max-width:440px;margin:8vh auto 0}
+/* day goals, strength goals, measurements, recipes */
+.dty{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:.88rem;font-weight:600;text-align:left}
+.dty .sm{margin:0}
+.tg .bar{margin:8px 0 6px}
+.rcl{flex-wrap:wrap}.rcl .g{flex:1 1 100%}.rcl input{width:80px;padding:9px 10px;text-align:center}
+.rcf{box-shadow:0 0 0 2px var(--acc),var(--sh)}
+@media(prefers-color-scheme:dark){.rcf{box-shadow:0 0 0 2px var(--acc)}}
+#mz input,#tg input,#tg select,#dg .row input,#rc input{width:100%}
+#rc .f input{flex:none}
+input[type=date]{-webkit-appearance:none;appearance:none;min-height:46px}
