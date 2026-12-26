@@ -747,7 +747,7 @@ function showPt(h){ const c = h.closest('.chart'); if (!c) return; c.querySelect
 
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-act]'); if (!t) return;
-  const a = t.dataset.act, D = t.dataset, x = D.id ? exOf(D.id) : null, open0 = (a === 'set' || a === 'done') && S.tgt.length ? tgOpen() : [];
+  const a = t.dataset.act, D = t.dataset, x = D.id ? exOf(D.id) : null, open0 = (a === 'set' || a === 'done') && S.tgt.length ? tgOpen() : [], posts0 = ['set', 'done', 'clearday', 'delset', 'deldrop', 'swap'].includes(a) ? lgPosts() : null;
   if (a === 'nav') view = D.v;
   else if (a === 'd') cur = add(cur, +D.n);
   else if (a === 'today') cur = iso(new Date());
@@ -785,7 +785,7 @@ document.addEventListener('click', e => {
   else if (a === 'hab') { const h = S.hdone[cur] || (S.hdone[cur] = []), i = h.indexOf(D.id); i < 0 ? h.push(D.id) : h.splice(i, 1); }
   else if (a === 'delh') S.habits = S.habits.filter(h => h.id !== D.id);
   else if (a === 'set') { const m = S.done[cur] || (S.done[cur] = {}), v = m[D.id] || (m[D.id] = []); v[+D.i] = !v[+D.i]; logEx(x);
-    if (v[+D.i]) { sesMark(); if (restDue(x, +D.i)) startRest(); const q = x.s[+D.i]; if (prAt(x, +D.i)) { toast('New personal record! ' + x.name + ' ' + kgOf(x, +D.i) + ' kg × ' + q.reps); if (cur === iso(new Date())) lgEvent('pr', {e:x.name, kg:kgOf(x, +D.i), reps:q.reps}, 'pr:' + cur + ':' + exKey(x.name).slice(0, 30) + ':' + kgOf(x, +D.i) + 'x' + q.reps); fx.push([`.chip[data-id="${D.id}"][data-i="${D.i}"]`, 'burst']); } } }
+    if (v[+D.i]) { sesMark(); if (restDue(x, +D.i)) startRest(); const q = x.s[+D.i]; if (prAt(x, +D.i)) { toast('New personal record! ' + x.name + ' ' + kgOf(x, +D.i) + ' kg × ' + q.reps); lgPr(x, +D.i); fx.push([`.chip[data-id="${D.id}"][data-i="${D.i}"]`, 'burst']); } } }
   else if (a === 'addset') { if (x.s.length >= MAXS) return toast('That is the most sets one exercise can have'); const b = x.s.filter(s => !s.dp).pop() || x.s[0]; x.s.push({kg:b.kg, reps:b.reps, dp:false}); logEx(x); }
   else if (a === 'delset') { if (x.s.length > 1) { x.s.pop(); const v = (S.done[cur] || {})[x.id]; if (v) v.length = Math.min(v.length, x.s.length); logEx(x); } }
   else if (a === 'adddrop') {   // goes after this set and any drops already chained to it, 25% lighter than the one before
@@ -837,6 +837,7 @@ document.addEventListener('click', e => {
     l.download = 'fittrack-backup-' + iso(new Date()) + '.json'; l.click(); return;
   }
   else if (a === 'reset') { if (!confirm('Delete all your data? This cannot be undone.')) return; S = fresh(); rcOpen(null); toast('All data deleted'); }
+  if (posts0 && lgUndo(posts0)) toast('Undone. Your league post is removed too.');
   if (a === 'set' || a === 'done') lgWorkoutCheck();
   if (open0.length) { const ix = prIndex(), g = open0.find(g => tgHit(g, ix)); if (g) toast('🎉 Goal reached! ' + g.n + ' ' + tgName(g)); }
   if (a === 'set' || a === 'done' || a === 'water' || a === 'hab') {
@@ -896,11 +897,14 @@ function platesFor(inp){
   if (!txt) { if (p) p.remove(); return; }
   if (!p) { p = document.createElement('small'); p.className = 'plates'; row.appendChild(p); } p.textContent = txt;
 }
-document.addEventListener('focusin', e => { const t = e.target; if (t.dataset && t.dataset.f === 'kg') platesFor(t); });
+let posts1 = null;   // what was postable before you started typing in a kg or reps box
+document.addEventListener('focusin', e => { const t = e.target; if (t.dataset && t.dataset.f) posts1 = lgPosts(); if (t.dataset && t.dataset.f === 'kg') platesFor(t); });
 document.addEventListener('focusout', e => { const t = e.target; if (t.dataset && t.dataset.f === 'kg') { const r = t.closest('.sr'), p = r && r.querySelector('.plates'); if (p) p.remove(); } });
 document.addEventListener('change', e => {
   const t = e.target, D = t.dataset;
-  if (D.f) { const x = exOf(D.id); if (!x || !x.s[+D.i]) return; setF(x, +D.i, D.f, +t.value || 0); toast(D.f === 'kg' && dlOn() ? 'Saved for this deload day' : 'Saved for next session'); return; }
+  if (D.f) { const x = exOf(D.id); if (!x || !x.s[+D.i]) return; setF(x, +D.i, D.f, +t.value || 0);
+    if (posts1) { lgUndo(posts1); posts1 = lgPosts(); if (doneArr(x)[+D.i] && prAt(x, +D.i)) lgPr(x, +D.i); lgWorkoutCheck(); lgSoon(); }   // a corrected number replaces the old post
+    toast(D.f === 'kg' && dlOn() ? 'Saved for this deload day' : 'Saved for next session'); return; }
   if (D.rm !== undefined) { rcM = t.value; return; }
   if (D.pms !== undefined) { pms = t.value; render(); return; }
   if (D.pex !== undefined) { pex = t.value; render(); return; }
@@ -1109,7 +1113,8 @@ const evBody = (kind, b) => { b = obj(b); return kind === 'pr' ? {e:str(b.e, 40)
 const cleanQ = e => { e = obj(e); const k = str(e.k, 80); return (e.kind === 'pr' || e.kind === 'workout') && k ? {kind:e.kind, body:evBody(e.kind, e.body), k, t:nn(e.t)} : null; };
 const lgPref = (() => { const p = obj(lsGet(LGK)); return {sel:String(p.sel || '').slice(0, 40), nick:str(p.nick, 20), h:dict(p.h, k => k.length < 80, v => String(v).slice(0, 20)),
   pj:String(p.pj || '').toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 12), vs:dict(p.vs, k => UUID.test(k), v => UUID.test(String(v)) ? String(v) : ''),
-  q:arr(p.q).map(cleanQ).filter(Boolean).slice(-20), sent:arr(p.sent).map(x => str(x, 80)).slice(-60)}; })();
+  q:arr(p.q).map(cleanQ).filter(Boolean).slice(-20), sent:arr(p.sent).map(x => str(x, 80)).slice(-60),
+  del:arr(p.del).map(cleanQ).filter(Boolean).slice(-40)}; })();
 const lgSave = () => { const ks = Object.keys(lgPref.h); if (ks.length > 60) ks.slice(0, ks.length - 60).forEach(k => delete lgPref.h[k]); lsSet(LGK, lgPref); };
 const lgNew = () => ({uid:'', state:'idle', err:'', setup:false, v2:false, feedOk:false, list:[], mem:{}, wk:{}, feed:{}, rx:{}, week:0, busy:false, making:'', at:0, fail:0, msg:'', keep:null});
 let LEA = lgNew(), lgTm = 0;
@@ -1205,30 +1210,69 @@ const lgJobs = () => { const out = []; if (!user || LEA.state !== 'ready') retur
   return out; };
 // Feed posts wait in a small queue until Compete is loaded, then go to every league you are in. Old ones expire.
 const lgQueue = () => { const n = Date.now(); lgPref.q = lgPref.q.filter(e => n - e.t < 3 * 864e5); return LEA.state === 'ready' && LEA.v2 && LEA.feedOk && LEA.list.length ? lgPref.q : []; };
-function lgSoon(){ if (lgTm || Date.now() - LEA.fail < 60000 || (!lgJobs().length && !lgQueue().length)) return; lgTm = setTimeout(lgPublish, 2500); }
+// Posts to take back, because you undid or corrected the set. Same rules as the queue above.
+const lgDels = () => { const n = Date.now(); lgPref.del = lgPref.del.filter(e => n - e.t < 14 * 864e5); return LEA.state === 'ready' && LEA.v2 && LEA.list.length ? lgPref.del : []; };
+let lgPub = false;
+function lgSoon(){ if (lgTm || lgPub || Date.now() - LEA.fail < 60000 || (!lgJobs().length && !lgQueue().length && !lgDels().length)) return; lgTm = setTimeout(lgPublish, 2500); }
 async function lgPublish(){
-  lgTm = 0; if (!sb || !user || LEA.state !== 'ready') return; let ok = false;
+  lgTm = 0; if (!sb || !user || lgPub || LEA.state !== 'ready') return; lgPub = true;   // one at a time, so a post can't be sent after it was taken back
+  try { await lgPublish0(); } finally { lgPub = false; }
+  lgSoon();
+}
+async function lgPublish0(){
+  let ok = false;
   for (const j of lgJobs()) {
     try { const row = {league_id:j.l.id, user_id:user.id, week:j.ws, muscles:j.st.muscles, vol:j.st.vol, sets:j.st.sets}; if (LEA.v2) row.days = j.st.days;
       const r = await sb.from('league_weeks').upsert(row, {onConflict:'league_id,user_id,week'});
       if (r.error) throw r.error; lgPref.h[j.k] = j.h; ok = true; } catch(e) { LEA.fail = Date.now(); break; } }
+  for (const ev of lgDels().slice()) {   // before new posts, so a corrected one can use the same place
+    try {
+      for (const l of LEA.list) { const r = await sb.from('league_events').delete().eq('league_id', l.id).eq('user_id', user.id).eq('k', ev.k); if (r.error) throw r.error; }
+      lgPref.del = lgPref.del.filter(x => x !== ev); ok = true;
+    } catch(e) { LEA.fail = Date.now(); break; }
+  }
   for (const ev of lgQueue().slice()) {
+    if (!lgPref.q.includes(ev)) continue;   // undone while the others were being sent
     try {
       for (const l of LEA.list) { const r = await sb.from('league_events').upsert({league_id:l.id, user_id:user.id, kind:ev.kind, body:ev.body, k:ev.k}, {onConflict:'league_id,user_id,k', ignoreDuplicates:true}); if (r.error) throw r.error; }
-      lgPref.q = lgPref.q.filter(x => x.k !== ev.k); ok = true;
+      lgPref.q = lgPref.q.filter(x => x !== ev); ok = true;
     } catch(e) { LEA.fail = Date.now(); break; }
   }
   if (ok) { lgSave(); if (view === 'lg') leagueLoad(true); else LEA.at = 0; }   // not on Compete: refresh the moment you open it
 }
 // Called by Training when you set a PR or finish the whole routine. Only posts about today, and each thing only once.
 function lgEvent(kind, body, k){
-  try { if (!sb || !user || lgPref.sent.includes(k)) return; lgPref.sent = [...lgPref.sent, k].slice(-60);
+  try { if (!sb || !user || lgPref.sent.includes(k)) return; lgPref.sent = [...lgPref.sent, k].slice(-60); const b = JSON.stringify(evBody(kind, body));
+    lgPref.del = lgPref.del.filter(e => e.k !== k || JSON.stringify(e.body) !== b);   // ticked again straight away: leave the post and its reactions alone
     lgPref.q = [...lgPref.q.filter(e => e.k !== k), {kind, body:evBody(kind, body), k, t:Date.now()}].slice(-20); lgSave(); lgSoon(); } catch(e) {}
 }
+const prKey = (d, n, kg, reps) => 'pr:' + d + ':' + exKey(n).slice(0, 30) + ':' + kg + 'x' + reps;
+function lgPr(x, i){ if (cur !== iso(new Date())) return; const kg = kgOf(x, i), reps = x.s[i].reps; lgEvent('pr', {e:x.name, kg, reps}, prKey(cur, x.name, kg, reps)); }
+const lgDone = () => { const r = rt(); return r && r.ex.length && r.ex.every(e => dn(cur, e) >= e.s.length) ? r : null; };
+const lgWoBody = r => { const L = Object.values(S.log[cur] || {}); return {r:r.name, sets:sum(L, x => x.s.filter(s => s.d).length), vol:Math.round(sum(L, x => sum(x.s.filter(s => s.d), vOf)))}; };
+// Everything the shown day could have posted, by post key. Compared before and after a change to find posts that are no longer true.
+function lgPosts(){
+  const P = {}; if (!user) return P;
+  Object.values(S.log[cur] || {}).forEach(x => x.s.forEach(s => { if (s.d && !s.dp && s.kg > 0) P[prKey(cur, x.n, s.kg, s.reps)] = {kind:'pr', body:evBody('pr', {e:x.n, kg:s.kg, reps:s.reps})}; }));
+  const r = lgDone(); if (r) P['wo:' + cur + ':' + r.id] = {kind:'workout', body:evBody('workout', lgWoBody(r))};
+  return P;
+}
+// Takes back the posts that were true before and are not any more. Returns true if this device had posted one of them.
+function lgUndo(before){
+  try {
+    const now = lgPosts(), today = cur === iso(new Date()); let had = false;
+    Object.entries(before).forEach(([k, p]) => {
+      if (now[k] && (p.kind === 'pr' || !today || JSON.stringify(now[k].body) === JSON.stringify(p.body))) return;
+      if (lgPref.sent.includes(k)) had = true;
+      lgPref.q = lgPref.q.filter(e => e.k !== k); lgPref.sent = lgPref.sent.filter(x => x !== k);
+      if (!lgPref.del.some(e => e.k === k)) lgPref.del = [...lgPref.del, {...p, k, t:Date.now()}].slice(-40);
+    });
+    lgSave(); return had;
+  } catch(e) { return false; }
+}
 function lgWorkoutCheck(){
-  try { const today = iso(new Date()), r = rt(); if (cur !== today || !r || !r.ex.length || !r.ex.every(e => dn(cur, e) >= e.s.length)) return;
-    const L = Object.values(S.log[cur] || {}), sets = sum(L, x => x.s.filter(s => s.d).length), vol = Math.round(sum(L, x => sum(x.s.filter(s => s.d), vOf)));
-    lgEvent('workout', {r:r.name, sets, vol}, 'wo:' + cur + ':' + r.id); } catch(e) {}
+  try { const r = lgDone(); if (cur !== iso(new Date()) || !r) return;
+    lgEvent('workout', lgWoBody(r), 'wo:' + cur + ':' + r.id); } catch(e) {}
 }
 // Called at the end of every redraw. Cheap, and it can never break the app.
 function leagueTick(){
@@ -1310,7 +1354,7 @@ function lgFeed(l, nameOf, rawName){
   const F = LEA.feed[l.id] || [], R = LEA.rx[l.id] || {};
   return `<div class="card"><h3>Feed</h3>` + (F.length ? F.map(e => { const b = e.body, r = R[e.id] || {};
     const what = e.kind === 'pr' ? `set a PR on <b>${esc(b.e)}</b>: ${b.kg} kg × ${b.reps} 🎉` : `finished <b>${esc(b.r || 'a workout')}</b>: ${b.sets} sets, ${lgFmt(b.vol)} kg`;
-    return `<div class="fd"><p><b>${nameOf(e.u)}</b> ${what}<small>${ago(e.at)}</small></p><div class="rx" role="group" aria-label="Reactions">${EMO.map(em => { const L = r[em] || [], on = L.includes(user.id);
+    return `<div class="fd"><p><b>${nameOf(e.u)}</b> ${what}<small>${ago(e.at)}</small></p>${e.u === user.id ? `<button type="button" class="x fdx" data-lg="delev" data-ev="${e.id}" aria-label="Delete this post">×</button>` : ''}<div class="rx" role="group" aria-label="Reactions">${EMO.map(em => { const L = r[em] || [], on = L.includes(user.id);
       return `<button type="button" class="${on ? 'on' : ''}" aria-pressed="${on}" data-lg="rx" data-ev="${e.id}" data-em="${em}" aria-label="${em} ${L.length}" title="${esc(L.map(rawName).join(', '))}">${em}${L.length ? ' ' + L.length : ''}</button>`; }).join('')}</div></div>`; }).join('')
     : '<p class="empty">Nothing yet. Set a PR or finish a whole routine in Training and it shows up here for your league.</p>') +
     `<p class="note">Only PRs and finished workouts are posted, never your food or body weight.</p></div>`;
@@ -1410,6 +1454,13 @@ document.addEventListener('click', async e => {
   else if (a === 'sel' && LEA.list.some(x => x.id === t.dataset.id)) { lgPref.sel = t.dataset.id; lgSave(); LEA.week = 0; await lgReload(); }
   else if (a === 'wk') { LEA.week = t.dataset.w === '1' ? 1 : 0; render(); }
   else if (a === 'pjx') { lgPref.pj = ''; lgSave(); render(); }
+  else if (a === 'delev') {
+    const id = t.dataset.ev, l = LEA.list.find(x => x.id === lgPref.sel); if (!l || !UUID.test(String(id)) || !confirm('Delete this post from the league? Your training log stays as it is.')) return;
+    try { const r = await sb.from('league_events').delete().eq('id', id).eq('user_id', user.id); if (r.error) throw r.error;
+      LEA.feed[l.id] = (LEA.feed[l.id] || []).filter(e => e.id !== id); render(); toast('Post deleted'); }
+    catch(e) { toast(lgMsg(e)); }
+    return;
+  }
   else if (a === 'copy') { const l = LEA.list.find(x => x.id === lgPref.sel); if (!l) return; try { await navigator.clipboard.writeText(l.code); toast('Code copied'); } catch(x) { toast('Code: ' + fmtCode(l.code)); } }
   else if (a === 'share') {
     const l = LEA.list.find(x => x.id === lgPref.sel); if (!l) return; const url = location.origin + location.pathname + '?join=' + l.code;
