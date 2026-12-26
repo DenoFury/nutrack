@@ -394,3 +394,4 @@ body.rest-on #toast{bottom:calc(176px + env(safe-area-inset-bottom))}
 #mz input,#tg input,#tg select,#dg .row input,#rc input{width:100%}
 #rc .f input{flex:none}
 input[type=date]{-webkit-appearance:none;appearance:none;min-height:46px}
+.fd{position:relative}.fd:has(.fdx) p{padding-right:34px}.fdx{position:absolute;top:8px;right:0}
