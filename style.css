@@ -395,3 +395,9 @@ body.rest-on #toast{bottom:calc(176px + env(safe-area-inset-bottom))}
 #rc .f input{flex:none}
 input[type=date]{-webkit-appearance:none;appearance:none;min-height:46px}
 .fd{position:relative}.fd:has(.fdx) p{padding-right:34px}.fdx{position:absolute;top:8px;right:0}
+/* create a meal */
+.mkm{width:100%;margin-top:10px;padding:13px 18px}
+.ril{flex-wrap:wrap;row-gap:8px}.ril .g{flex:1 1 calc(100% - 50px);font-weight:600}.ril label{display:flex;align-items:center;gap:6px;color:var(--muted);font-weight:600}
+#rc .ril input{width:88px;padding:9px 10px;text-align:center}.ril small{flex:1}.ril small b{color:var(--ink)}
+.rct{grid-template-columns:repeat(4,1fr);margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}.rct .stk b{font-size:1.3rem}
+#rc select{width:100%}

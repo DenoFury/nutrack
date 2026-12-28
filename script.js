@@ -20,7 +20,8 @@ const dict = (o, keep, f) => Object.fromEntries(Object.entries(obj(o)).filter(([
 const rpeV = v => { v = Math.round(nn(v) * 2) / 2; return v >= 5 && v <= 10 ? v : 0; };   // RPE 5 to 10, 0 means not rated
 const item = i => { i = obj(i); return {n:str(i.n), kcal:pos(i.kcal), p:pos(i.p), cb:pos(i.cb), f:pos(i.f)}; };
 const MEAS = {waist:'Waist', chest:'Chest', arms:'Upper arm', shoulders:'Shoulders', hips:'Hips', thighs:'Thigh', calves:'Calf', neck:'Neck'};
-const cleanRc = r => { r = obj(r); return {id:sidk(r.id), n:str(r.n, 60), por:Math.min(100, Math.max(0, nn(r.por))), items:arr(r.items).slice(0, 40).map(item)}; };
+const ritem = i => { i = obj(i); const o = item(i), p = i.per; if (!p || typeof p !== 'object') return o; return {...o, q:Math.min(pos(i.q), 1e5), u:i.u === 'ml' ? 'ml' : 'g', per:{kcal:pos(p.kcal), p:pos(p.p), cb:pos(p.cb), f:pos(p.f)}}; };
+const cleanRc = r => { r = obj(r); return {id:sidk(r.id), n:str(r.n, 60), por:Math.min(100, Math.max(0, nn(r.por))), items:arr(r.items).slice(0, 40).map(ritem)}; };
 // Rebuilds the whole data object from known fields only, so imported or cloud data can never inject markup or odd keys.
 function sanitize(raw){
   const o = obj(raw), F = fresh(), g = obj(o.goals);
@@ -182,8 +183,9 @@ ${streakCard()}${quickCard()}
   food(){
     const h = new Date().getHours(), def = h < 11 ? 0 : h < 16 ? 1 : h < 21 ? 2 : 3, m = get(cur).meals, g = dayGoals();
     return `<div class="card"><div class="sh"><h3>Today</h3><span>${kc(cur)} / ${g.kcal} kcal</span></div><div class="three">${mbar('Protein', tot(cur,'p'), g.protein, 'var(--kcal)')}${mbar('Carbs', tot(cur,'cb'), g.carbs, 'var(--water)')}${mbar('Fat', tot(cur,'f'), g.fat, 'var(--train)')}</div>${protKg()}${dayTag()}</div>${rcForm()}
-<div class="card"><button class="scan-cta" data-act="scan"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13.5 8v8M17 8v8"/></svg>Scan a barcode</button>
-<p class="or">or search the food database</p><form id="sf" class="row"><input name="q" placeholder="Name or barcode number" value="${esc(sq)}" style="flex:1 1 200px" required aria-label="Search foods"><button class="pri">Search</button></form>
+<div class="card">${rcE ? '' : `<button class="scan-cta" data-act="scan"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13.5 8v8M17 8v8"/></svg>Scan a barcode</button>
+<button class="ghost mkm" data-act="rcnew">+ Create a meal</button>`}
+<p class="or">${rcE ? 'Search a product for your meal' : 'or search the food database'}</p><form id="sf" class="row"><input name="q" placeholder="Name or barcode number" value="${esc(sq)}" style="flex:1 1 200px" required aria-label="Search foods"><button class="pri">Search</button></form>
 ${status ? `<p class="empty" style="margin-top:10px" role="status">${status}</p>` : ''}${results.map((r, i) => `<button class="li res" data-act="pickr" data-i="${i}"><span class="g">${esc(r.n)}<small>${r.brand ? esc(r.brand) + ' · ' : ''}per 100 ${r.liquid ? 'ml' : 'g'}: ${r.k} kcal, P ${r.p}, C ${r.cb}, F ${r.f}</small></span></button>`).join('')}</div>
 <form id="mf" class="card row"><h3 style="flex:1 1 100%;margin:0">Add by hand</h3><select name="c" aria-label="Meal">${mealOpts(rcE ? REC : CATS[def])}</select>
 <input name="n" placeholder="Food, e.g. Greek yoghurt" required>${num('k','kcal','required')}${num('p','Protein g')}${num('cb','Carbs g')}${num('f','Fat g')}<button class="pri">Add food</button></form>
@@ -361,7 +363,7 @@ async function search(q){
 
 function putItems(items, c, k = 1){
   const L = items.map(i => ({n:i.n, kcal:Math.round(i.kcal * k), p:+(i.p * k).toFixed(1), cb:+(i.cb * k).toFixed(1), f:+(i.f * k).toFixed(1)}));
-  if (c === REC && rcE) { rcE.items = rcE.items.concat(L).slice(0, 40); rcSave(); return; }   // into the recipe being built
+  if (c === REC && rcE) return rcPut(L);   // into the meal being created
   L.forEach(i => day().meals.push({id:uid(), c:CATS.includes(c) ? c : CATS[defMeal()], ...i}));
 }
 const mealCat = () => ($('#mf select') || {}).value || CATS[0];
@@ -478,22 +480,34 @@ function addProgram(p){
   toast(p.n + ' added. Fill in your weights.'); return true;
 }
 
-// ---------- Recipes: enter the ingredients once, then log by portion ----------
-// The recipe you are building stays on this device until you save it. While it is open, foods you scan, search or tap can go into it.
+// ---------- Create a meal: scan or search each product, enter the grams, and it adds up. Can be split into portions. ----------
+// The meal you are building stays on this device until you save it. While it is open, foods you scan, search or tap can go into it.
 const RECK = 'fittrack-recipe', REC = 'recipe';
 let rcE = (() => { const r = lsGet(RECK); return r ? cleanRc(r) : null; })();
 const rcSave = () => { if (rcE) lsSet(RECK, rcE); else try { localStorage.removeItem(RECK); } catch(e) {} };
-function rcOpen(r){ rcE = r; rcM = null; delete draft.f['mf:c']; forgetDraft('rc'); rcSave(); }
+// Turns a food such as "Oats (80 g)" into an ingredient whose grams can be changed. Foods without a known weight keep their fixed numbers.
+function toRi(i){
+  if (i.per) return i; const P = parseName(i.n), q = P.mode === 'serv' ? P.q * P.size : P.mode === 'unit' ? P.q * (P.u === 'kg' || P.u === 'L' ? 1000 : 1) : 0; if (!(q > 0)) return i;
+  const h = v => v / q * 100; return {...i, n:P.base, q, u:[P.su, P.u].some(u => u === 'ml' || u === 'L') ? 'ml' : 'g', per:{kcal:h(i.kcal), p:h(i.p), cb:h(i.cb), f:h(i.f)}};
+}
+const riCalc = i => { const m = i.q / 100; i.kcal = Math.round(i.per.kcal * m); i.p = rd1(i.per.p * m); i.cb = rd1(i.per.cb * m); i.f = rd1(i.per.f * m); return i; };
+function rcPut(L){ if (rcE.items.length + L.length > 40) { toast('A meal can have up to 40 products'); return false; } rcE.items = rcE.items.concat(L.map(toRi)); rcSave(); return true; }
+function rcOpen(r){ rcE = r; if (r) r.items = r.items.map(toRi); rcM = null; delete draft.f['mf:c']; forgetDraft('rc'); rcSave(); }
 const rcSum = r => ['kcal', 'p', 'cb', 'f'].reduce((o, k) => (o[k] = sum(r.items, i => i[k] || 0), o), {});
 const rcPer = r => { const t = rcSum(r), q = r.por || 1; return `${Math.round(t.kcal / q)} kcal · P ${rd1(t.p / q)}, C ${rd1(t.cb / q)}, F ${rd1(t.f / q)}`; };
-const mealOpts = sel => (rcE ? `<option value="${REC}" ${sel === REC ? 'selected' : ''}>This recipe</option>` : '') + CATS.map(c => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
-const rcForm = () => !rcE ? '' : `<form id="rc" class="card rcf"><h3>${rcE.id ? 'Edit recipe' : 'New recipe'}</h3><div class="row"><label class="f" style="flex:1 1 170px">Name<input name="n" maxlength="60" placeholder="e.g. Chilli" value="${esc(rcE.n)}" required></label><label class="f" style="flex:0 1 110px">Portions<input name="por" type="number" inputmode="decimal" min="0.5" max="100" step="0.5" value="${rcE.por || ''}" required></label></div>
-${rcE.items.length ? rcE.items.map((i, j) => `<div class="li"><div class="g">${esc(i.n)}<small>P ${i.p}, C ${i.cb}, F ${i.f}</small></div><b>${i.kcal}</b><button type="button" class="x" data-act="rcdel" data-i="${j}" aria-label="Remove ${esc(i.n)}">×</button></div>`).join('') + `<p class="note" id="rcT">${rcTotal()}</p>` : ''}
-<p class="note">${rcE.items.length ? 'Add more ingredients' : 'Add the ingredients'} with the scanner, search, the form or your foods below. Enter the amount for the whole recipe. They go in here instead of your day.</p>
-<div class="acts" style="justify-content:flex-start;margin-top:12px"><button class="pri">Save recipe</button><button type="button" class="ghost" data-act="rcx">Cancel</button></div></form>`;
-const rcTotal = () => `Whole recipe: ${Math.round(rcSum(rcE).kcal)} kcal. <b>One portion: ${rcPer(rcE)}</b>`;
-const recCard = () => `<details class="card"><summary>Recipes (${S.recs.length})</summary>${S.recs.length ? S.recs.map(r => `<div class="li rcl"><div class="g">${esc(r.n)}<small>${fm(r.por)} ${r.por === 1 ? 'portion' : 'portions'} · each ${rcPer(r)}</small></div><input type="number" inputmode="decimal" min="0.25" max="50" step="0.25" value="1" data-rq="${r.id}" aria-label="Portions of ${esc(r.n)}"><button class="ghost" data-act="rcadd" data-id="${r.id}" aria-label="Add ${esc(r.n)}">Add</button><button class="x" style="margin-left:auto" data-act="rcedit" data-id="${r.id}" aria-label="Edit ${esc(r.n)}">✎</button><button class="x" data-act="rcrm" data-id="${r.id}" aria-label="Delete ${esc(r.n)}">×</button></div>`).join('') + '<p class="note">Set how many portions you ate, then tap Add. It goes to the meal chosen in the form above.</p>' : '<p class="empty">Cook once, log by portion: enter the ingredients and how many portions it makes.</p>'}
-<div class="acts" style="justify-content:flex-start;margin-top:12px"><button class="ghost" data-act="rcnew">+ New recipe</button></div></details>`;
+const mealOpts = sel => (rcE ? `<option value="${REC}" ${sel === REC ? 'selected' : ''}>The meal I\'m creating</option>` : '') + CATS.map(c => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
+const riTxt = i => `<b>${i.kcal} kcal</b> · P ${i.p}, C ${i.cb}, F ${i.f}`;
+const rcTotal = () => { const t = rcSum(rcE), q = rcE.por || 1, c = (v, l) => `<div class="stk"><b>${v}</b><small>${l}</small></div>`;
+  return `<div class="stks rct">${c(Math.round(t.kcal / q), 'kcal')}${c(rd1(t.p / q), 'g protein')}${c(rd1(t.cb / q), 'g carbs')}${c(rd1(t.f / q), 'g fat')}</div>${q !== 1 ? `<p class="note" style="margin-top:8px">Per portion. The whole meal is ${Math.round(t.kcal)} kcal.</p>` : ''}`; };
+const rcForm = () => !rcE ? '' : `<form id="rc" class="card rcf" novalidate><h3>${rcE.id ? 'Edit meal' : 'Create a meal'}</h3><label class="f">Name<input name="n" maxlength="60" placeholder="e.g. Chicken and rice" value="${esc(rcE.n)}"></label>
+<div style="margin-top:14px">${rcE.items.map((i, j) => `<div class="li ril"><div class="g">${esc(i.n)}</div><button type="button" class="x" data-act="rcdel" data-i="${j}" aria-label="Remove ${esc(i.n)}">×</button>${i.per ? `<label><input type="number" inputmode="decimal" min="0" step="any" value="${fm(i.q)}" data-rg="${j}" aria-label="Amount of ${esc(i.n)} in ${i.u}">${i.u}</label>` : ''}<small data-rt="${j}">${riTxt(i)}</small></div>`).join('')}</div>
+<div class="acts" style="justify-content:flex-start;margin-top:12px"><button type="button" class="ghost" data-act="scan">${rcE.items.length ? 'Scan another product' : 'Scan a product'}</button></div>
+<p class="note" style="margin-top:10px">Or search below, or tap Add on one of your foods.${rcE.items.length ? '' : ' Then enter how many grams you use.'}</p>
+<div id="rcT">${rcTotal()}</div>
+<div class="row" style="margin-top:14px"><label class="f">Portions it makes<input name="por" type="number" inputmode="decimal" min="0.5" max="100" step="0.5" value="${rcE.por || ''}"></label><label class="f">Add to<select name="c">${CATS.map((c, i) => `<option ${i === defMeal() ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>
+<div class="acts" style="justify-content:flex-start;margin-top:14px"><button class="pri" value="log">Save and add to day</button><button class="ghost" value="save">Only save</button><button type="button" class="ghost" data-act="rcx">Cancel</button></div></form>`;
+const recCard = () => `<details class="card"><summary>Created meals (${S.recs.length})</summary>${S.recs.length ? S.recs.map(r => `<div class="li rcl"><div class="g">${esc(r.n)}<small>${r.por === 1 ? '' : fm(r.por) + ' portions · each '}${rcPer(r)}</small></div><input type="number" inputmode="decimal" min="0.25" max="50" step="0.25" value="1" data-rq="${r.id}" aria-label="Portions of ${esc(r.n)}"><button class="ghost" data-act="rcadd" data-id="${r.id}" aria-label="Add ${esc(r.n)}">Add</button><button class="x" style="margin-left:auto" data-act="rcedit" data-id="${r.id}" aria-label="Edit ${esc(r.n)}">✎</button><button class="x" data-act="rcrm" data-id="${r.id}" aria-label="Delete ${esc(r.n)}">×</button></div>`).join('') + '<p class="note">Set how many portions you ate, then tap Add. It goes to the meal chosen in the form above.</p>' : '<p class="empty">Scan each product, enter the grams, and save it as one meal. Cooking for several days? Set how many portions it makes and log one at a time.</p>'}
+<div class="acts" style="justify-content:flex-start;margin-top:12px"><button class="ghost" data-act="rcnew">+ Create a meal</button></div></details>`;
 function logRecipe(r, q, c){ const t = rcSum(r); putItems([{n:r.n + (q === 1 ? '' : ' (×' + fm(q) + ')'), ...t}], c, q / (r.por || 1)); }
 
 // Edit a logged food: change the amount (numbers rescale), the numbers, the name or the meal
@@ -760,7 +774,7 @@ document.addEventListener('click', e => {
   else if (a === 'savem') { const l = get(cur).meals.filter(m => m.c === D.c), n = prompt('Name this meal', D.c); if (!n) return; S.saved.push({id:uid(), n:n.trim(), items:l.map(m => ({n:m.n, kcal:m.kcal, p:m.p, cb:m.cb, f:m.f}))}); toast('Meal saved'); }
   else if (a === 'addsv') { putItems(S.saved.find(s => s.id === D.id).items, mealCat()); toast('Added'); }
   else if (a === 'delsv') S.saved = S.saved.filter(s => s.id !== D.id);
-  else if (a === 'addrc') { const m = recents().find(m => m.id === D.id); if (!m) return; putItems([m], rcMeal()); toast('Added to ' + rcMeal()); }
+  else if (a === 'addrc') { const m = recents().find(m => m.id === D.id); if (!m) return; const c = rcMeal(); putItems([m], c); toast('Added to ' + (c === REC ? 'your meal' : c)); }
   else if (a === 'copyy') { const ys = get(add(cur, -1)).meals; if (!ys.length) return; if (get(cur).meals.length && !confirm('This day already has food. Add yesterday\'s ' + ys.length + ' items too?')) return; ys.forEach(m => day().meals.push({...m, id:uid()})); toast('Copied ' + ys.length + ' items'); }
   else if (a === 'edm') { openEdit(D.id); return; }
   else if (a === 'delbw') delete S.bw[D.d];
@@ -769,13 +783,13 @@ document.addEventListener('click', e => {
   else if (a === 'dtype') { const v = dayType(cur) === 't' ? 'r' : 't'; if (v === dayAuto(cur)) delete S.dty[cur]; else S.dty[cur] = v; }
   else if (a === 'addprog') { if (!PROG[+D.i] || !addProgram(PROG[+D.i])) return; }
   else if (a === 'rcnew' || a === 'rcedit') {
-    const r = a === 'rcedit' && S.recs.find(r => r.id === D.id); if (rcE && !confirm('You are still working on "' + (rcE.n || 'a new recipe') + '". Discard those changes?')) return;
-    rcOpen(r ? cleanRc(r) : {id:'', n:'', por:4, items:[]}); render(); $('#rc').scrollIntoView({block:'center'}); return;
+    const r = a === 'rcedit' && S.recs.find(r => r.id === D.id); if (rcE && !confirm('You are still working on "' + (rcE.n || 'a new meal') + '". Discard those changes?')) return;
+    rcOpen(r ? cleanRc(r) : {id:'', n:'', por:1, items:[]}); render(); $('#rc').scrollIntoView({block:'start'}); return;
   }
-  else if (a === 'rcx') { if (rcE && rcE.items.length && !confirm('Discard this recipe? Changes you did not save are lost.')) return; rcOpen(null); }
+  else if (a === 'rcx') { if (rcE && rcE.items.length && !confirm('Discard this meal? Changes you did not save are lost.')) return; rcOpen(null); }
   else if (a === 'rcdel') { if (!rcE) return; rcE.items.splice(+D.i, 1); rcSave(); }
-  else if (a === 'rcrm') { const r = S.recs.find(r => r.id === D.id); if (!r || !confirm('Delete the recipe "' + r.n + '"? Food you already logged stays.')) return; S.recs = S.recs.filter(o => o !== r); }
-  else if (a === 'rcadd') { const r = S.recs.find(r => r.id === D.id), q = parseFloat((document.querySelector('[data-rq="' + D.id + '"]') || {}).value); if (!r) return; if (!(q > 0 && q <= 50)) return toast('Enter how many portions'); const c = mealCat(); logRecipe(r, q, c); toast('Added to ' + c); }
+  else if (a === 'rcrm') { const r = S.recs.find(r => r.id === D.id); if (!r || !confirm('Delete the meal "' + r.n + '"? Food you already logged stays.')) return; S.recs = S.recs.filter(o => o !== r); }
+  else if (a === 'rcadd') { const r = S.recs.find(r => r.id === D.id), q = parseFloat((document.querySelector('[data-rq="' + D.id + '"]') || {}).value); if (!r) return; if (!(q > 0 && q <= 50)) return toast('Enter how many portions'); const c = mealCat(); logRecipe(r, q, c); toast('Added to ' + (c === REC ? 'your meal' : c)); }
   else if (a === 'qrec') { const r = S.recs.find(r => r.id === D.id); if (!r) return; logRecipe(r, 1, CATS[defMeal()]); toast('Added to ' + CATS[defMeal()]); }
   else if (a === 'pmet') pmet = METS[D.v] ? D.v : 'w';
   else if (a === 'awake') { setPref('awake', !prefs.awake); syncAwake(); }
@@ -856,7 +870,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.id === 'lc' || e.target.id === 'lj') return;   // league forms are handled by the Compete code below; a redraw here would get in its way
   const f = Object.fromEntries(new FormData(e.target)), id = e.target.id;
-  if (id === 'rc') { if (!rcE) return; rcE.n = str(f.n, 60).trim(); rcE.por = Math.min(100, Math.max(0, +f.por || 0)); if (!rcE.n) return toast('Give it a name'); if (!(rcE.por > 0)) return toast('Enter how many portions it makes'); if (!rcE.items.length) return toast('Add at least one ingredient first'); if (!rcE.id && S.recs.length >= 200) return toast('You have too many recipes'); }
+  if (id === 'rc') { if (!rcE) return; if (e.submitter && e.submitter.value === 'log') f.log = 1; rcE.n = str(f.n, 60).trim(); rcE.por = Math.min(100, Math.max(0, +f.por || 0)); if (!rcE.n) return toast('Give it a name'); if (!(rcE.por > 0)) return toast('Enter how many portions it makes'); if (!rcE.items.length) return toast('Scan or add a product first'); const z = rcE.items.find(i => i.per && !(i.q > 0)); if (z) return toast('Enter how many ' + z.u + ' of ' + z.n); if (!rcE.id && S.recs.length >= 200) return toast('You have too many created meals'); }
   if (DRAFT_FORMS.includes(id)) forgetDraft(id);
   if (id === 'sf') { sq = f.q; search(f.q); return; }
   if (id === 'af') { if (authStep === 'forgot') sendReset(f.e); else passAuth(f.e, f.pw); return; }
@@ -865,7 +879,7 @@ document.addEventListener('submit', e => {
   if (id === 'ef') rt().ex.push({id:uid(), name:f.n.trim(), m:f.m || guess(f.n), s:[...Array(Math.min(10, +f.s))].map(() => ({kg:+f.w || 0, reps:+f.r, dp:false})), alts:[]});
   if (id === 'rf') { const r = mk(f.n.trim(), []); S.routines.push(r); S.sel[cur] = S.last = r.id; toast('Routine created'); }
   if (id === 'bf') { const v = Math.round(+f.kg * 10) / 10; if (v > 0 && v <= 700) { S.bw[cur] = v; toast('Weight logged'); } else toast('Enter a weight in kg'); }
-  if (id === 'rc') { const r = {...rcE, id:rcE.id || uid()}, i = S.recs.findIndex(o => o.id === r.id); i < 0 ? S.recs.push(r) : S.recs[i] = r; rcOpen(null); toast('Recipe saved. Find it under Recipes.'); }
+  if (id === 'rc') { const r = {...rcE, id:rcE.id || uid()}, i = S.recs.findIndex(o => o.id === r.id); i < 0 ? S.recs.push(r) : S.recs[i] = r; const c = CATS.includes(f.c) ? f.c : CATS[defMeal()]; rcOpen(null); if (f.log) { logRecipe(r, 1, c); toast('Saved, and ' + (r.por === 1 ? '' : '1 portion ') + 'added to ' + c); } else toast('Saved under Created meals'); }
   if (id === 'mz') { const m = {}; Object.keys(MEAS).forEach(k => { const v = Math.round(+f[k] * 10) / 10; if (v > 0 && v <= 300) m[k] = v; });
     if (Object.keys(m).length) { S.meas[cur] = m; toast('Measurements saved'); } else if (S.meas[cur]) { delete S.meas[cur]; toast('Measurements removed'); } else toast('Fill in at least one'); }
   if (id === 'tg') { const g = {id:uid(), n:str(f.n, 60), kg:Math.min(1000, +f.kg || 0), reps:Math.min(30, Math.max(1, Math.round(+f.r) || 1)), by:DATE.test(f.by) ? f.by : ''};
@@ -879,11 +893,13 @@ document.addEventListener('submit', e => {
 
 document.addEventListener('input', e => {
   const t = e.target, D = t.dataset; if (!D) return;
-  if (rcE && t.form && t.form.id === 'rc') { if (t.name === 'n') rcE.n = str(t.value, 60); else if (t.name === 'por') rcE.por = Math.min(100, Math.max(0, +t.value || 0)); rcSave(); const p = $('#rcT'); if (p) p.innerHTML = rcTotal(); return; }
+  if (rcE && t.form && t.form.id === 'rc') { const i = D.rg !== undefined && rcE.items[+D.rg]; if (i && i.per) { i.q = Math.min(pos(String(t.value).replace(',', '.')), 1e5); riCalc(i); document.querySelector('[data-rt="' + D.rg + '"]').innerHTML = riTxt(i); } else if (t.name === 'n') rcE.n = str(t.value, 60); else if (t.name === 'por') rcE.por = Math.min(100, Math.max(0, +t.value || 0)); rcSave(); const p = $('#rcT'); if (p) p.innerHTML = rcTotal(); return; }
   if (D.note !== undefined) { const s = S.ses[cur] || (S.ses[cur] = {t0:0, t1:0, note:''}); s.note = str(t.value, 500); save(); return; }
   if (!D.f) return; const x = exOf(D.id); if (!x || !x.s[+D.i]) return;
   setF(x, +D.i, D.f, +t.value || 0); if (D.f === 'kg') platesFor(t);
 });
+// Enter (or Go on a phone) while creating a meal only closes the keyboard, so it can't save a half-finished meal.
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.form && e.target.form.id === 'rc') { e.preventDefault(); e.target.blur(); } });
 // During a deload week a kg change is kept for that day only; otherwise it becomes your default.
 function setF(x, i, f, v){
   if (f === 'kg' && dlOn()) { const m = S.dko[cur] || (S.dko[cur] = {}), a = m[x.id] || (m[x.id] = []); a[i] = Math.max(0, v); }
@@ -1496,7 +1512,7 @@ function welLeave(){ lsSet(WELK, 1); if (!welFirst) return false; welFirst = fal
 
 const WELF = [
   ['dash', 'Overview', 'var(--acc)', 'Your day on one screen.', ['Calories, water and today\'s workout', 'A daily checklist, such as creatine or sleep', 'Streaks, and a summary of last week every Monday']],
-  ['food', 'Nutrition', 'var(--kcal)', 'Log what you eat in seconds.', ['Scan a barcode or search for a food', 'Calories, protein, carbs and fat against your goals', 'Save foods and meals, and log recipes by portion']],
+  ['food', 'Nutrition', 'var(--kcal)', 'Log what you eat in seconds.', ['Scan a barcode or search for a food', 'Calories, protein, carbs and fat against your goals', 'Create a meal: scan each product and enter the grams']],
   ['train', 'Training', 'var(--train)', 'Your routines, set by set.', ['Ready-made routines, or build your own', 'Tick off sets, and a rest timer starts by itself', 'Drop sets, supersets and warm-up suggestions', 'Swap an exercise for an alternative without copying the routine']],
   ['prog', 'Progress', '#bf5af2', 'See what is changing.', ['Personal records and a chart for each exercise', 'Strength goals, body weight and measurements', 'A muscle map and your full workout history']],
   ['lg', 'Compete', '#ff375f', 'Train against your friends.', ['Create a league and share an invite link', 'A new winner every week, with points and badges', 'Head-to-head, and a feed of PRs with reactions']]
@@ -1594,7 +1610,7 @@ function openSheet(P, from, st){
   opener = document.activeElement;
   const h = new Date().getHours(), def = h < 11 ? 'Breakfast' : h < 16 ? 'Lunch' : h < 21 ? 'Dinner' : 'Snacks', m = P.manual ? null : amtGet(P);
   sh = {P, from, meal:lastMeal && Date.now() - lastMeal.t < 20 * 60000 ? lastMeal.m : def, qty:m ? m.q : P.sv ? 1 : 100, unit:m ? m.u : P.sv ? 'serving' : P.liquid ? 'ml' : 'g'};
-  if (rcE) sh.meal = REC;
+  if (rcE) { sh.meal = REC; sh.unit = P.liquid ? 'ml' : 'g'; sh.qty = P.sv ? r2(P.sv.q) : 100; }
   if (st) { st = obj(st); if (UNITS.includes(st.unit) || (st.unit === 'serving' && P.sv)) sh.unit = st.unit; const q = nn(st.qty); if (q > 0 && q <= 1e5) sh.qty = q; if (CATS.includes(st.meal)) sh.meal = st.meal; }
   const el = document.createElement('div'); el.id = 'sheet'; el.className = 'sheet-wrap'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Add food');
   const per = P.liquid ? 'ml' : 'g';
@@ -1624,7 +1640,7 @@ function paint(){
   el.querySelectorAll('[data-s="per"]').forEach(b => b.classList.toggle('on', (b.dataset.v === 'ml') === P.liquid));
   $('#shEq').textContent = c.b > 0 && (sh.unit === 'serving' || sh.unit === 'kg' || sh.unit === 'L') ? '= ' + fmtN(c.b) + ' ' + baseUnit() : '';
   $('#shChips').innerHTML = (CHIPS[sh.unit] || []).map(v => `<button type="button" class="${v === sh.qty ? 'on' : ''}" data-s="chip" data-v="${v}">${fmtN(v)}${sh.unit === 'serving' ? '×' : ' ' + sh.unit}</button>`).join('');
-  const add = $('#shAdd'); add.textContent = 'Add to ' + sh.meal; add.disabled = !(c.b > 0) || (P.manual && !P.n.trim());
+  const add = $('#shAdd'); add.textContent = sh.meal === REC ? 'Add to my meal' : 'Add to ' + sh.meal; add.disabled = !(c.b > 0) || (P.manual && !P.n.trim());
 }
 function setUnit(u){ if (!sh || u === sh.unit || (u === 'serving' && !sh.P.sv)) return; const b = sh.qty * facOf(sh.unit); sh.unit = u; sh.qty = r2(b / facOf(u)); $('#shQ').value = fmtN(sh.qty); paint(); }
 function onSheetClick(e){
@@ -1651,10 +1667,12 @@ function closeSheet(keep){
 function addFromSheet(next){
   const c = calc(), P = sh.P; if (!(c.b > 0)) return toast('Enter an amount'); if (P.manual && !P.n.trim()) return toast('Enter a name');
   const meal = sh.meal, from = sh.from;
-  putItems([{n:portionName(), kcal:c.kcal, p:c.p, cb:c.cb, f:c.f}], meal);
-  if (!P.manual) amtSet();
+  if (meal === REC && rcE) { if (!rcPut([riCalc({n:str(P.n.trim() || 'Food', 60), q:r2(c.b), u:baseUnit(), per:{kcal:P.k, p:P.p, cb:P.cb, f:P.f}})])) return; }
+  else putItems([{n:portionName(), kcal:c.kcal, p:c.p, cb:c.cb, f:c.f}], meal);
+  if (!P.manual && meal !== REC) amtSet();
   if (meal !== REC) lastMeal = {m:meal, t:Date.now()}; closeSheet(true); save(); render();
-  toast('Added to ' + meal + (meal === REC || cur === iso(new Date()) ? '' : ' on ' + dt(cur).toLocaleDateString('en-GB', {day:'numeric', month:'short'})));
+  if (meal === REC && !next && $('#rc')) $('#rc').scrollIntoView({block:'start'});
+  toast((meal === REC ? 'Added to your meal' : 'Added to ' + meal) + (meal === REC || cur === iso(new Date()) ? '' : ' on ' + dt(cur).toLocaleDateString('en-GB', {day:'numeric', month:'short'})));
   if (next && from === 'scan') openScanner();
 }
 function savePortion(){
