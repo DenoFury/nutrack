@@ -179,8 +179,9 @@ ${streakCard()}${quickCard()}
     return `<div class="card"><div class="sh"><h3>Today</h3><span>${kc(cur)} / ${g.kcal} kcal</span></div><div class="three">${mbar('Protein', tot(cur,'p'), g.protein, 'var(--kcal)')}${mbar('Carbs', tot(cur,'cb'), g.carbs, 'var(--water)')}${mbar('Fat', tot(cur,'f'), g.fat, 'var(--train)')}</div>${protKg()}${dayTag()}</div>${rcForm()}
 <div class="card">${rcE ? '' : `<button class="scan-cta" data-act="scan"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13.5 8v8M17 8v8"/></svg>Scan a barcode</button>
 <button class="ghost mkm" data-act="rcnew">+ Create a meal</button>`}
-<p class="or">${rcE ? 'Search a product for your meal' : 'or search the food database'}</p><form id="sf" class="row"><input name="q" placeholder="Name or barcode number" value="${esc(sq)}" style="flex:1 1 200px" required aria-label="Search foods"><button class="pri">Search</button></form>
-${status ? `<p class="empty" style="margin-top:10px" role="status">${status}</p>` : ''}${results.map((r, i) => `<button class="li res" data-act="pickr" data-i="${i}"><span class="g">${esc(r.n)}<small>${r.brand ? esc(r.brand) + ' · ' : ''}per 100 ${r.liquid ? 'ml' : 'g'}: ${r.k} kcal, P ${r.p}, C ${r.cb}, F ${r.f}</small></span></button>`).join('')}</div>
+<p class="or">${rcE ? 'Search a product for your meal' : 'or search any food'}</p><form id="sf" class="row"><input name="q" placeholder="Banana, eggs or a product" value="${esc(sq)}" style="flex:1 1 200px" required aria-label="Search foods"><button class="pri">Search</button></form>
+<div id="sfB">${basicHits(foodQ())}</div><div id="sfP">${status ? `<p class="empty" style="margin-top:10px" role="status">${status}</p>` : ''}${results.length ? '<h4 class="fh">Packaged products</h4>' : ''}${results.map((r, i) => `<button class="li res" data-act="pickr" data-i="${i}"><span class="g">${esc(r.n)}<small>${r.brand ? esc(r.brand) + ' · ' : ''}per 100 ${r.liquid ? 'ml' : 'g'}: ${r.k} kcal, P ${r.p}, C ${r.cb}, F ${r.f}</small></span></button>`).join('')}</div></div>
+${basicCard()}
 <form id="mf" class="card row"><h3 style="flex:1 1 100%;margin:0">Add by hand</h3><select name="c" aria-label="Meal">${mealOpts(rcE ? REC : CATS[def])}</select>
 <input name="n" placeholder="Food, e.g. Greek yoghurt" required>${num('k','kcal','required')}${num('p','Protein g')}${num('cb','Carbs g')}${num('f','Fat g')}<button class="pri">Add food</button></form>
 ${recentCard()}
@@ -337,6 +338,35 @@ function countUp(){
 document.addEventListener('pointermove', e => { const c = e.target.closest && e.target.closest('.card'); if (c) { const r = c.getBoundingClientRect(); c.style.setProperty('--mx', e.clientX - r.left + 'px'); c.style.setProperty('--my', e.clientY - r.top + 'px'); } });
 let tt; const toast = m => { const e = $('#toast'); e.textContent = m; e.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('show'), 2200); };
 
+// ---------- Simple foods: fruit, vegetables and other things without a barcode ----------
+// The list is in foods.js, so it works without internet. It shows up while you type, above the packaged products.
+const plain = t => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
+const oneOf = w => w.replace(/ies?$/, 'y').replace(/(o|s|x|ch|sh)es?$/, '$1').replace(/([^s])s$/, '$1');   // berries to berry, tomatoes to tomato, eggs to egg, also half typed
+const words = t => plain(t).split(' ').filter(Boolean).flatMap(w => [w, oneOf(w)]), single = t => plain(t).split(' ').map(oneOf).join(' ');
+const BASIC = Object.entries(typeof FOODS === 'object' && FOODS ? FOODS : {}).flatMap(([g, t]) => t.trim().split('\n').map(l => { const [n, k, p, cb, f, size, also] = l.split('|').map(x => x.trim());
+  const m = /^([\d.]+) (ml )?([a-z]+)(?: x(\d+))?$/.exec(size || '') || [], piece = m[3] && m[3] !== 'g' ? m[3] : '';
+  return {g, n, k:nn(k), p:nn(p), cb:nn(cb), f:nn(f), liquid:!!m[2], q:nn(m[1]) || 100, piece, x:nn(m[4]) || 1, w:words(n), first:words(n.split(' ')[0]), full:single(n.split(',')[0]), also:words(also || '')}; }));
+// Best match first: the food itself, then foods starting with the word, then the rest, then other names for it.
+const rankBasic = (W, eq, all) => { const has = (L, w) => L.some(x => eq(x, w));
+  return BASIC.map((b, i) => [W.every(w => has(b.w, w)) ? (b.full === all ? 0 : has(b.first, W[0]) ? 1 : 2) : W.every(w => has(b.w, w) || has(b.also, w)) ? 3 : 9, i]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, i]) => i); };
+const findBasic = q => { const W = plain(q).split(' ').filter(Boolean); return W.join('').length < 2 ? [] : rankBasic(W, (x, w) => x.startsWith(w) || x.startsWith(oneOf(w)), single(q)).slice(0, 8); };
+// One wrong letter still finds it (two in longer words), such as "bannana" or "brocoli". The first letter has to be right, and short or longer words
+// that are simply something else, such as "bull" or "milka", don't count.
+const typo = (a, b) => { const m = a.length > 6 ? 2 : 1; if (a.length < 4 || a[0] !== b[0] || Math.abs(a.length - b.length) > m || (a.length === 4 && b.length === 4) || (a.startsWith(b) && !/^e?s?$/.test(a.slice(b.length)))) return false;
+  let p = [...Array(b.length + 1).keys()], pp = []; for (let i = 1; i <= a.length; i++) { const c = [i];
+    for (let j = 1; j <= b.length; j++) { c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) c[j] = Math.min(c[j], pp[j - 2] + 1); } pp = p; p = c; } return p[b.length] <= m; };
+const guessBasic = q => { const W = plain(q).split(' ').filter(Boolean); return W.length ? rankBasic(W, (x, w) => x === w || typo(w, x), '').slice(0, 4) : []; };
+const basicU = b => b.liquid ? 'ml' : 'g', basicP = b => ({n:b.n, brand:'', code:'', k:b.k, p:b.p, cb:b.cb, f:b.f, liquid:b.liquid, sv:b.piece ? {q:b.q, u:basicU(b), n:b.piece, x:b.x} : null, dq:b.q, basic:true, hasN:true, manual:false});
+const basicRow = (i, q) => { const b = BASIC[i], w = plain(q).split(' ').find(w => !b.w.some(x => x.startsWith(w) || x.startsWith(oneOf(w)))), other = w && b.also.find(x => x.startsWith(w) || x.startsWith(oneOf(w))), a = b.piece ? b.q * b.x : b.q, m = a / 100, many = b.x > 1 && b.piece !== 'tbsp' ? 's' : '';
+  return `<button type="button" class="li res" data-act="pickb" data-i="${i}"><span class="g">${esc(b.n)}${other ? ` <span class="muted">(${esc(other)})</span>` : ''}<small>${b.piece ? b.x + ' ' + b.piece + many + ' (' + fm(a) + ' ' + basicU(b) + ')' : fm(a) + ' g'} · ${Math.round(b.k * m)} kcal</small></span></button>`; };
+const basicHits = q => { const L = findBasic(q), G = L.length ? L : guessBasic(q); return G.length ? `<h4 class="fh">${L.length ? 'Simple foods' : 'Did you mean?'}</h4>${G.map(i => basicRow(i, q)).join('')}` : ''; };
+let bGrp = 'Fruit';
+const basicPills = () => BASIC.map((b, i) => b.g === bGrp ? `<button type="button" data-act="pickb" data-i="${i}">${esc(b.n)}</button>` : '').join('');
+const basicCard = () => BASIC.length ? `<details class="card" data-k="basic"><summary>Fruit, vegetables and simple foods</summary><div class="bgr" role="group" aria-label="Group">${[...new Set(BASIC.map(b => b.g))].map(g => `<button type="button" class="${g === bGrp ? 'on' : ''}" aria-pressed="${g === bGrp}" data-act="bgrp" data-g="${g}">${g}</button>`).join('')}</div><div class="bps">${basicPills()}</div>
+<p class="note">Average values from the USDA food database. Carbs are without fibre, as on European labels.</p></details>` : '';
+const foodQ = () => typeof draft.f['sf:q'] === 'string' ? draft.f['sf:q'] : sq;   // what is in the search box right now
+const clearFind = () => { sq = ''; results = []; status = ''; forgetDraft('sf'); };
+
 async function search(q){
   q = q.trim(); results = [];
   if (/^\d{8,14}$/.test(q)) {
@@ -349,8 +379,8 @@ async function search(q){
   try {
     const r = await getJSON(OFF + '/cgi/search.pl?search_simple=1&action=process&json=1&page_size=10&fields=' + FIELDS + '&search_terms=' + encodeURIComponent(q));
     results = arr(r && r.products).map(p => toProduct(p, p.code)).filter(p => p.n && p.hasN).slice(0, 10);
-    status = results.length ? '' : 'Nothing found. Try another name, or add it by hand.';
-  } catch(e) { status = 'Search failed. Check your internet connection and try again.'; }
+    status = results.length ? '' : findBasic(q).length ? 'No packaged products found.' : 'Nothing found. Try another name, or add it by hand.';
+  } catch(e) { status = findBasic(q).length ? 'Packaged products need an internet connection. The simple foods above work without.' : 'Search failed. Check your internet connection and try again.'; }
   render();
 }
 
@@ -1017,6 +1047,8 @@ document.addEventListener('click', e => {
   else if (a === 'awake') { setPref('awake', !prefs.awake); syncAwake(); }
   else if (a === 'sound') setPref('sound', !prefs.sound);
   else if (a === 'scan') { openScanner(); return; }
+  else if (a === 'pickb') { if (BASIC[+D.i]) openSheet(basicP(BASIC[+D.i]), 'search'); return; }
+  else if (a === 'bgrp') { bGrp = D.g; const c = t.closest('details'); c.querySelectorAll('.bgr button').forEach(b => { b.classList.toggle('on', b === t); b.setAttribute('aria-pressed', b === t); }); c.querySelector('.bps').innerHTML = basicPills(); return; }
   else if (a === 'pickr') { if (results[+D.i]) openSheet(results[+D.i], 'search'); return; }
   else if (a === 'hab') { const h = S.hdone[cur] || (S.hdone[cur] = []), i = h.indexOf(D.id); i < 0 ? h.push(D.id) : h.splice(i, 1); }
   else if (a === 'delh') S.habits = S.habits.filter(h => h.id !== D.id);
@@ -1121,6 +1153,8 @@ document.addEventListener('submit', e => {
 
 document.addEventListener('input', e => {
   const t = e.target, D = t.dataset; if (!D) return;
+  if (t.name === 'q' && t.form && t.form.id === 'sf') {   // simple foods follow every letter; products of an earlier search no longer fit
+    $('#sfB').innerHTML = basicHits(t.value); if (t.value.trim() !== sq.trim()) { results = []; status = ''; $('#sfP').innerHTML = ''; } return; }
   if (rcE && t.form && t.form.id === 'rc') { const i = D.rg !== undefined && rcE.items[+D.rg]; if (i && i.per) { i.q = Math.min(pos(String(t.value).replace(',', '.')), 1e5); riCalc(i); document.querySelector('[data-rt="' + D.rg + '"]').innerHTML = riTxt(i); } else if (t.name === 'also') rcE.also = t.checked; else if (t.name === 'n') rcE.n = str(t.value, 60); else if (t.name === 'por') rcE.por = Math.min(100, Math.max(0, +t.value || 0)); rcSave(); const p = $('#rcT'); if (p) p.innerHTML = rcTotal(); return; }
   if (D.note !== undefined) { const s = S.ses[cur] || (S.ses[cur] = {t0:0, t1:0, note:''}); s.note = str(t.value, 500); save(); return; }
   if (!D.f) return; const x = exOf(D.id); if (!x || !x.s[+D.i]) return;
@@ -1739,7 +1773,7 @@ function welLeave(){ lsSet(WELK, 1); if (!welFirst) return false; welFirst = fal
 
 const WELF = [
   ['dash', 'Overview', 'var(--acc)', 'Your day on one screen.', ['Calories, water and today\'s workout', 'A daily checklist, such as creatine or sleep', 'Streaks, and a summary of last week every Monday']],
-  ['food', 'Nutrition', 'var(--kcal)', 'Log what you eat in seconds.', ['Scan a barcode or search for a food', 'Calories, protein, carbs and fat against your goals', 'Create a meal: scan each product and enter the grams']],
+  ['food', 'Nutrition', 'var(--kcal)', 'Log what you eat in seconds.', ['Scan a barcode, or search anything from a banana to a brand', 'Calories, protein, carbs and fat against your goals', 'Create a meal: scan each product and enter the grams']],
   ['train', 'Training', 'var(--train)', 'Your routines, set by set.', ['Ready-made routines, or build your own', 'Tick off sets, and a rest timer starts by itself', 'Drop sets, supersets and warm-up suggestions', 'Swap an exercise for an alternative without copying the routine']],
   ['prog', 'Progress', '#bf5af2', 'See what is changing.', ['Personal records and a chart for each exercise', 'Strength goals, body weight and measurements', 'A muscle map that lights up what you trained, and your workout history']],
   ['lg', 'Compete', '#ff375f', 'Train against your friends.', ['Create a league and share an invite link', 'A new winner every week, with points and badges', 'Head-to-head, and a feed of PRs with reactions']]
@@ -1830,13 +1864,13 @@ const portionName = () => str(sh.P.n.trim() || 'Food', 52) + ' (' + amtLabel() +
 
 const cleanP = x => { x = obj(x); const c = v => Math.min(Math.max(nn(v), 0), 10000), sv = obj(x.sv), man = !!x.manual;
   const P = {n:str(x.n, 56), brand:str(x.brand, 30), code:str(x.code, 14).replace(/\D/g, ''), k:c(x.k), p:c(x.p), cb:c(x.cb), f:c(x.f), liquid:!!x.liquid,
-    sv:nn(sv.q) > 0 && nn(sv.q) <= 2000 && (sv.u === 'g' || sv.u === 'ml') ? {q:nn(sv.q), u:sv.u} : null, hasN:!man, manual:man}; if (man) P.note = str(x.note, 120); return P; };
+    sv:nn(sv.q) > 0 && nn(sv.q) <= 2000 && (sv.u === 'g' || sv.u === 'ml') ? {q:nn(sv.q), u:sv.u, ...(sv.n ? {n:str(sv.n, 12), x:Math.max(1, nn(sv.x, 1))} : {})} : null, hasN:!man, manual:man, ...(x.basic ? {basic:true, dq:Math.min(pos(x.dq), 1000)} : {})}; if (man) P.note = str(x.note, 120); return P; };
 function openSheet(P, from, st){
   if (sh || ed) closeSheet(true);
   opener = document.activeElement;
   const h = new Date().getHours(), def = h < 11 ? 'Breakfast' : h < 16 ? 'Lunch' : h < 21 ? 'Dinner' : 'Snacks', m = P.manual ? null : amtGet(P);
-  sh = {P, from, meal:lastMeal && Date.now() - lastMeal.t < 20 * 60000 ? lastMeal.m : def, qty:m ? m.q : P.sv ? 1 : 100, unit:m ? m.u : P.sv ? 'serving' : P.liquid ? 'ml' : 'g'};
-  if (rcE) { sh.meal = REC; sh.unit = P.liquid ? 'ml' : 'g'; sh.qty = P.sv ? r2(P.sv.q) : 100; }
+  sh = {P, from, meal:lastMeal && Date.now() - lastMeal.t < 20 * 60000 ? lastMeal.m : def, qty:m ? m.q : P.sv ? P.sv.x || 1 : P.dq || 100, unit:m ? m.u : P.sv ? 'serving' : P.liquid ? 'ml' : 'g'};
+  if (rcE) { sh.meal = REC; sh.unit = P.liquid ? 'ml' : 'g'; sh.qty = P.sv ? r2(P.sv.q * (P.sv.x || 1)) : P.dq || 100; }
   if (st) { st = obj(st); if (UNITS.includes(st.unit) || (st.unit === 'serving' && P.sv)) sh.unit = st.unit; const q = nn(st.qty); if (q > 0 && q <= 1e5) sh.qty = q; if (CATS.includes(st.meal)) sh.meal = st.meal; }
   const el = document.createElement('div'); el.id = 'sheet'; el.className = 'sheet-wrap'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Add food');
   const per = P.liquid ? 'ml' : 'g';
@@ -1846,7 +1880,7 @@ function openSheet(P, from, st){
 <div class="mgrid">${[['shK1', 'kcal', 'k'], ['shP1', 'Protein g', 'p'], ['shC1', 'Carbs g', 'cb'], ['shF1', 'Fat g', 'f']].map(([id, l, k]) => `<label class="f">${l}<input id="${id}" type="number" inputmode="decimal" min="0" step="any" value="${P[k] || ''}"></label>`).join('')}</div>`
    : `<h2 class="sh-title">${esc(P.n || 'Unnamed product')}</h2><p class="muted sh-sub">${P.brand ? esc(P.brand) + ' · ' : ''}per 100 ${per}: ${P.k} kcal, P ${P.p}, C ${P.cb}, F ${P.f}</p>`) +
   `<div class="sh-res"><div class="sh-kcal"><b id="shK">0</b><span>kcal</span></div><div class="sh-mac"><div class="m1"><small>Protein</small><p><b id="shP">0</b> g</p></div><div class="m2"><small>Carbs</small><p><b id="shC">0</b> g</p></div><div class="m3"><small>Fat</small><p><b id="shF">0</b> g</p></div></div></div>
-<div class="sh-amt"><input id="shQ" type="number" inputmode="decimal" min="0" step="any" aria-label="Amount" value="${fmtN(sh.qty)}"><div class="seg" role="group" aria-label="Unit">${[...UNITS, ...(P.sv ? ['serving'] : [])].map(u => `<button type="button" data-s="unit" data-u="${u}">${u}</button>`).join('')}</div></div>
+<div class="sh-amt"><input id="shQ" type="number" inputmode="decimal" min="0" step="any" aria-label="Amount" value="${fmtN(sh.qty)}"><div class="seg" role="group" aria-label="Unit">${(P.basic ? [...(P.sv ? ['serving'] : []), ...(P.liquid ? ['ml', 'L'] : ['g', 'kg'])] : [...UNITS, ...(P.sv ? ['serving'] : [])]).map(u => `<button type="button" data-s="unit" data-u="${u}">${u === 'serving' && P.sv.n ? esc(P.sv.n) : u}</button>`).join('')}</div></div>
 <p class="muted sh-eq" id="shEq"></p><div class="chips2" id="shChips"></div>
 <label class="f sh-meal">Add to<select id="shM">${mealOpts(sh.meal)}</select></label>
 <div class="sh-acts"><button id="shAdd" data-s="add">Add</button>${from === 'scan' ? '<button class="ghost" data-s="next">Add and scan next</button>' : ''}</div>
@@ -1865,7 +1899,7 @@ function paint(){
   el.querySelectorAll('[data-u]').forEach(b => b.classList.toggle('on', b.dataset.u === sh.unit));
   el.querySelectorAll('[data-s="per"]').forEach(b => b.classList.toggle('on', (b.dataset.v === 'ml') === P.liquid));
   $('#shEq').textContent = c.b > 0 && (sh.unit === 'serving' || sh.unit === 'kg' || sh.unit === 'L') ? '= ' + fmtN(c.b) + ' ' + baseUnit() : '';
-  $('#shChips').innerHTML = (CHIPS[sh.unit] || []).map(v => `<button type="button" class="${v === sh.qty ? 'on' : ''}" data-s="chip" data-v="${v}">${fmtN(v)}${sh.unit === 'serving' ? '×' : ' ' + sh.unit}</button>`).join('');
+  $('#shChips').innerHTML = (sh.unit === 'serving' && P.basic ? P.sv.x >= 5 ? [5, 8, 10, 15] : P.sv.q < 60 ? [1, 2, 3, 4] : CHIPS.serving : CHIPS[sh.unit] || []).map(v => `<button type="button" class="${v === sh.qty ? 'on' : ''}" data-s="chip" data-v="${v}">${fmtN(v)}${sh.unit === 'serving' ? '×' : ' ' + sh.unit}</button>`).join('');
   const add = $('#shAdd'); add.textContent = sh.meal === REC ? 'Add to my meal' : 'Add to ' + sh.meal; add.disabled = !(c.b > 0) || (P.manual && !P.n.trim());
 }
 function setUnit(u){ if (!sh || u === sh.unit || (u === 'serving' && !sh.P.sv)) return; const b = sh.qty * facOf(sh.unit); sh.unit = u; sh.qty = r2(b / facOf(u)); $('#shQ').value = fmtN(sh.qty); paint(); }
@@ -1892,7 +1926,7 @@ function closeSheet(keep){
 }
 function addFromSheet(next){
   const c = calc(), P = sh.P; if (!(c.b > 0)) return toast('Enter an amount'); if (P.manual && !P.n.trim()) return toast('Enter a name');
-  const meal = sh.meal, from = sh.from;
+  const meal = sh.meal, from = sh.from; if (P.basic) clearFind();   // ready for the next food
   if (meal === REC && rcE) { if (!rcPut([riCalc({n:str(P.n.trim() || 'Food', 60), q:r2(c.b), u:baseUnit(), per:{kcal:P.k, p:P.p, cb:P.cb, f:P.f}})])) return; }
   else putItems([{n:portionName(), kcal:c.kcal, p:c.p, cb:c.cb, f:c.f}], meal);
   if (!P.manual && meal !== REC) amtSet();
